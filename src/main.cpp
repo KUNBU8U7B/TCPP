@@ -35,18 +35,25 @@ void print_help() {
 
 bool is_source(const fs::path& p) {
     const std::string e = p.extension().string();
+    // .inc/.hxx/.ipp/.inl adalah C++ tulisan tangan yang sering justru TIDAK
+    // dihasilkan generator — saya sertakan supaya tidak lolos diam-diam.
     return e == ".cpp" || e == ".cc" || e == ".cxx" || e == ".c" || e == ".hpp" ||
-           e == ".hh" || e == ".h";
+           e == ".hh" || e == ".h" || e == ".inc" || e == ".hxx" || e == ".ipp" ||
+           e == ".inl" || e == ".tpp" || e == ".C" || e == ".c++";
 }
 
-void collect(const fs::path& p, std::vector<std::string>& out, bool& ok) {
+void collect(const fs::path& p, std::vector<std::string>& out, bool& ok,
+             std::size_t& dilewat) {
     std::error_code ec;
     if (fs::is_directory(p, ec)) {
         for (auto it = fs::recursive_directory_iterator(p, ec);
              it != fs::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) break;
-            if (it->is_regular_file(ec) && is_source(it->path())) {
+            if (!it->is_regular_file(ec)) continue;
+            if (is_source(it->path())) {
                 out.push_back(it->path().string());
+            } else if (it->path().has_extension()) {
+                ++dilewat;  // berpotensi C++ tapi ekstensinya tak dikenal
             }
         }
     } else if (fs::is_regular_file(p, ec)) {
@@ -136,10 +143,17 @@ int main(int argc, char** argv) {
 
     std::vector<std::string> files;
     bool ok = true;
-    for (const std::string& p : positional) collect(p, files, ok);
+    std::size_t dilewat = 0;
+    for (const std::string& p : positional) collect(p, files, ok, dilewat);
     if (!ok || files.empty()) {
         std::fprintf(stderr, "galat: berkas/folder tidak ditemukan\n");
         return tcpp::kExitToolError;
+    }
+    if (dilewat > 0) {
+        std::printf("! %zu berkas dengan ekstensi tak dikenal DILEWATI (dianggap bukan C++).\n"
+                    "  Kalau ada di antaranya yang C++ (mis. .inc/.hxx/.ipp sudah termasuk,\n"
+                    "  nama lain?), sebutkan eksplisit: tcpp <berkas>\n",
+                    dilewat);
     }
 
     std::printf("kebijakan: %zu aturan | mode: %s | anggaran unsafe: %.1f%% | sumber: %s\n",

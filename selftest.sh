@@ -95,11 +95,22 @@ harapkan_bersih "$WORK/atribut.cpp"
 echo "== 4. Integrasi: Makefile berhenti sebelum compile =="
 cp "$ROOT/canary/rusak/new_delete.cpp" "$WORK/rusak.cpp"
 cp "$ROOT/canary/bersih/simple.cpp"  "$WORK/bersih.cpp"
+# Compiler untuk tes integrasi: ikuti build.sh (clang++ → g++ → c++)
+if [ -n "${CXX:-}" ]; then
+    CXX_UJI="$CXX"
+elif command -v clang++ >/dev/null 2>&1; then
+    CXX_UJI="clang++"
+elif command -v g++ >/dev/null 2>&1; then
+    CXX_UJI="g++"
+else
+    CXX_UJI="c++"
+fi
+
 cat > "$WORK/Makefile" <<EOF
 TCPP   = $TCPP
 RUSAK  = $WORK/rusak.cpp
 BERSIH = $WORK/bersih.cpp
-CXX    = clang++
+CXX    = $CXX_UJI
 
 rusak:
 	\$(TCPP) \$(RUSAK)

@@ -156,6 +156,14 @@ struct Bahaya {
 };
 using Temuan = std::vector<Bahaya>;
 
+// satu sebab per (baris, aturan): cegah 76 laporan untuk satu baris yang sama
+bool sudah_tercatat(const FileScan& scan, std::size_t line, const std::string& id) {
+    for (const Violation& v : scan.violations) {
+        if (v.line == line && v.rule_id == id) return true;
+    }
+    return false;
+}
+
 bool is_punct(const Token& t, const char* s) {
     return t.kind == TokKind::Punct && t.text == s;
 }
@@ -164,20 +172,18 @@ std::size_t angka_dari(const std::string& s);      // didefinisikan di bagian de
 std::string fungsi_pemanggil(const std::vector<Token>& t, std::size_t i);
 bool fungsi_membebaskan(const std::vector<Token>& t, const std::string& nama);
 bool didefinisikan_lokal(const std::vector<Token>& t, const std::string& nama);
+bool argumen_kedua_mirip_ukuran(const std::vector<Token>& t, std::size_t i);
 
-// tanda kurung kurawal '{' pembuka badan TERDALAM yang memuat token i
-std::size_t badan_terbuka(const std::vector<Token>& t, std::size_t i) {
-    int kedalaman = 0;
-    std::size_t buka = 0;
-    for (std::size_t k = 0; k <= i && k < t.size(); ++k) {
-        if (is_punct(t[k], "{")) {
-            buka = k;  // selalu perbarui → yang terdalam menang
-            ++kedalaman;
-        } else if (is_punct(t[k], "}")) {
-            --kedalaman;
-        }
-    }
-    return kedalaman > 0 ? buka : 0;
+// apakah token di indeks k tampak seperti DEKLARASI variabel baru?
+// (T x; / T& x : / T* x = / T x =) — penting untuk membedakan variabel yang
+// dideklarasikan ulang (shadowing) dari pemakaian objek yang sama.
+bool tampak_seperti_deklarasi(const std::vector<Token>& t, std::size_t k) {
+    if (k + 1 >= t.size() || t[k].kind != TokKind::Ident) return false;
+    const bool ikut_tipe = k >= 1 && t[k - 1].kind == TokKind::Ident;          // T x
+    const bool ikut_penunjuk = k >= 1 && (is_punct(t[k - 1], "&") || is_punct(t[k - 1], "*"));
+    if (!ikut_tipe && !ikut_penunjuk) return false;
+    return is_punct(t[k + 1], ";") || is_punct(t[k + 1], "=") || is_punct(t[k + 1], ",") ||
+           is_punct(t[k + 1], ":") || is_punct(t[k + 1], ")") || is_punct(t[k + 1], "{");
 }
 
 bool kata_kunci_kontrol(const std::string& w) {
@@ -396,6 +402,13 @@ Temuan periksa_array_c(const std::vector<Token>& t, const ProjectIndex* indeks) 
                 const std::string fn = fungsi_pemanggil(t, i);
                 if (fn == "string" || fn == "vector" || fn == "string_view" || fn == "span" ||
                     fn == "array" || fn == "make_pair" || fn == "make_tuple") {
+                    continue;
+                }
+                // pola "<fn>(<array>, <ukuran>)": panjang ikut di panggilan yang
+                // sama (mis. append(buf, r), kirim(buf, len)) → penerima tahu
+                // batasnya. Hanya bila argumen kedua MEMANG mirip ukuran:
+                // angka, cast ke size_t, atau nama yang lazim dipakai panjang.
+                if (next_is(",") && argumen_kedua_mirip_ukuran(t, i)) {
                     continue;
                 }
                 // fungsi yang dinamanya TAHU ukurannya (punya parameter pointer +
@@ -800,6 +813,23 @@ Temuan periksa_return_lokal(const std::vector<Token>& t) {
             std::size_t q = m + 1;
             if (q < t.size() && is_punct(t[q], "&")) ++q;
             if (q >= t.size() || t[q].kind != TokKind::Ident) continue;
+            // "return it->second" / "return obj.nilai": yang dikembalikan adalah
+            // isi objek (mis. milik std::map), BUKAN variabel lokalnya sendiri.
+            if (q + 1 < t.size() && (is_punct(t[q + 1], "->") || is_punct(t[q + 1], "."))) {
+                continue;
+            }
+            // nama lokal yang diikuti operator perbandingan = bagian KONDISI
+            // (mis. ternary "return it == end() ? nullptr : &it->second;"),
+            // bukan nilai yang dikembalikan. Catatan: lexer ini memisahkan
+            // "==" menjadi dua token '=', jadi perbandingan diperiksa per pasang.
+            if (q + 1 < t.size() && t[q + 1].kind == TokKind::Punct) {
+                const std::string& o = t[q + 1].text;
+                const bool banding = o == "<" || o == ">" || o == "!" ||
+                                      (o == "=" && q + 2 < t.size() && is_punct(t[q + 2], "=")) ||
+                                      (o == "&" && q + 2 < t.size() && is_punct(t[q + 2], "&")) ||
+                                      (o == "|" && q + 2 < t.size() && is_punct(t[q + 2], "|"));
+                if (banding) continue;
+            }
             for (const std::string& l : lokal) {
                 if (t[q].text != l) continue;
                 masalah.push_back({t[m].line, t[q].col,
@@ -813,7 +843,7 @@ Temuan periksa_return_lokal(const std::vector<Token>& t) {
 }
 
 // ── 6) variabel bawaan dipakai sebelum diisi ───────────────────────────────
-Temuan periksa_uninit(const std::vector<Token>& t) {
+Temuan periksa_uninit(const std::vector<Token>& t, const ProjectIndex* indeks) {
     Temuan masalah;
     static const char* kTipeBawaan[] = {"int",    "char",   "float",  "double", "bool",
                                         "void",   "long",   "short",  "unsigned",
@@ -857,6 +887,18 @@ Temuan periksa_uninit(const std::vector<Token>& t) {
             }
             if (i >= 1 && t[i - 1].kind == TokKind::Ident && t[i - 1].text == "sizeof") continue;
             if (i >= 2 && t[i - 2].kind == TokKind::Ident && t[i - 2].text == "sizeof") continue;
+            // dilewatkan ke fungsi yang punya parameter KELUARAN (non-const
+            // reference/pointer, dilihat dari indeks projek): f(s, i, cp, n)
+            // bisa mengisi cp dan n → jangan dituduh.
+            if (indeks != nullptr && alamat_dilewat == false) {
+                const bool argumen =
+                    (i >= 1 && (is_punct(t[i - 1], "(") || is_punct(t[i - 1], ","))) &&
+                    (i + 1 < t.size() &&
+                     (is_punct(t[i + 1], ",") || is_punct(t[i + 1], ")")));
+                if (argumen && indeks->ada_param_keluar(fungsi_pemanggil(t, i))) {
+                    alamat_dilewat = true;
+                }
+            }
             if (alamat_dilewat) break;  // sudah bisa diisi lewat penunjuk → aman
             bool tulis = false;
             if (i + 2 < t.size() && t[i + 1].kind == TokKind::Punct) {
@@ -898,7 +940,31 @@ Temuan periksa_null(const std::vector<Token>& t) {
 
     for (const Var& v : vars) {
         bool sudah_cek = false;
+        // posisi penjaga: setiap if(...)/while(...)/assert(...) yang memuat
+        // nama ini di dalam kondisinya. Ini mengenali "if (d.mu) { d.mu->… }"
+        // — penjaganya berupa akses anggota, bukan variabel polos.
+        std::vector<std::size_t> posisi_penjaga;
+        for (std::size_t g = 0; g + 1 < t.size(); ++g) {
+            if (t[g].kind != TokKind::Ident) continue;
+            if (!(t[g].text == "if" || t[g].text == "while" || t[g].text == "assert")) continue;
+            if (!is_punct(t[g + 1], "(")) continue;
+            int d = 1;
+            std::size_t j = g + 2;
+            bool memuat = false;
+            while (j < t.size() && d > 0) {
+                if (is_punct(t[j], "(")) ++d;
+                else if (is_punct(t[j], ")")) --d;
+                if (d > 0 && t[j].kind == TokKind::Ident && t[j].text == v.name) memuat = true;
+                ++j;
+            }
+            if (memuat) posisi_penjaga.push_back(g);
+        }
+
         for (std::size_t i = v.idx + 1; i < t.size(); ++i) {
+            // penjaga yang sudah dilewati → pemakaian sesudahnya dianggap aman
+            for (const std::size_t p : posisi_penjaga) {
+                if (p < i) sudah_cek = true;
+            }
             if (t[i].kind != TokKind::Ident || t[i].text != v.name) continue;
             // penunjung diisi ulang (p = ...) → aman sejak titik ini.
             // catatan: "*p = ..." BUKAN pengisian pointer — itu tulis-lewat-penunjuk.
@@ -967,6 +1033,14 @@ void indeks_satu_berkas(const std::string& path, const std::vector<Token>& t,
         info.sadar_ukuran = parametri_sadar_ukuran(t, i + 2, j - 1);
         const bool balik_penunjuk = i >= 1 && (is_punct(t[i - 1], "*") || is_punct(t[i - 1], "&"));
         bool badan_mengalokasi = false;
+        // parameter keluaran: "T& x" atau "T* x" tanpa const di depannya
+        for (std::size_t p = i + 2; p + 1 < j; ++p) {
+            const bool penunjuk = is_punct(t[p], "&") || is_punct(t[p], "*");
+            if (!penunjuk) continue;
+            if (t[p + 1].kind != TokKind::Ident) continue;
+            const bool terkekang = p >= 1 && t[p - 1].kind == TokKind::Ident && t[p - 1].text == "const";
+            if (!terkekang) info.param_keluar = true;
+        }
 
         int kurawa = 1;
         std::size_t k = j + 1;
@@ -1065,6 +1139,37 @@ bool fungsi_membebaskan(const std::vector<Token>& t, const std::string& nama) {
     return false;
 }
 
+// apakah argumen kedua dari pemanggilan ini mirip UKURAN?
+// (angka, cast (size_t)x, atau ident bernama len/n/size/…)
+bool argumen_kedua_mirip_ukuran(const std::vector<Token>& t, std::size_t i) {
+    std::size_t k = i + 2;  // token setelah ','
+    if (k >= t.size()) return false;
+    if (t[k].kind == TokKind::Number) return true;
+    if (is_punct(t[k], "(")) {
+        // (size_t) x  /  (std::size_t) x  /  (int) x
+        if (k + 1 < t.size() && t[k + 1].kind == TokKind::Ident &&
+            (t[k + 1].text == "size_t" || t[k + 1].text == "size_type" ||
+             t[k + 1].text == "length" || t[k + 1].text == "int" ||
+             t[k + 1].text == "std")) {
+            return true;
+        }
+        return false;
+    }
+    if (t[k].kind != TokKind::Ident) return false;
+    const std::string& nama = t[k].text;
+    // nama yang lazim dipakai untuk panjang
+    if (nama == "len" || nama == "n" || nama == "size" || nama == "sz" ||
+        nama == "count" || nama == "length" || nama == "jumlah" || nama == "ukuran" ||
+        nama == "panjang" || nama == "l" || nama == "nbytes" || nama == "banyak") {
+        return true;
+    }
+    // fungsi/METHOD yang memang menerima (data, panjang)
+    const std::string fn = fungsi_pemanggil(t, i);
+    return fn == "append" || fn == "push_back" || fn == "emplace_back" ||
+           fn == "insert" || fn == "write" || fn == "send" || fn == "add" ||
+           fn == "assign" || fn == "copy" || fn == "set";
+}
+
 // ── 9) referensi/penunjuk ke elemen wadah yang digeser operasi wadah ──────
 // int& r = v[0]; v.push_back(x); pakai(r);  → r bisa menggantung.
 Temuan periksa_wadah_geser(const std::vector<Token>& t) {
@@ -1088,11 +1193,15 @@ Temuan periksa_wadah_geser(const std::vector<Token>& t) {
     if (ikatan.empty()) return masalah;
 
     for (const Ikatan& ik : ikatan) {
-        // pemakaian referensi hanya dicari di badan fungsi yang sama — nama
-        // sama di fungsi lain (atau nama anggota seperti b.first) bukan tuduhan.
+        // Semua pencarian dibatasi pada BADAN FUNGSI yang memuat ikatan itu.
+        // Tanpa batas ini, satu ikatan bisa dituduhkan oleh setiap push_back
+        // di berkas (hingga 76 laporan untuk satu baris) dan nama wadah yang
+        // sama di fungsi lain ikut menuduh.
         const std::size_t fb = badan_fungsi(t, ik.idx);
+        const std::size_t mulai = (fb != 0) ? fb : 0;
         const std::size_t akhir = (fb != 0) ? badan_tertutup(t, fb) : t.size();
-        for (std::size_t i = ik.idx + 1; i + 2 < akhir; ++i) {
+
+        for (std::size_t i = (ik.idx > mulai ? ik.idx : mulai); i + 2 < akhir; ++i) {
             if (t[i].kind != TokKind::Ident || t[i].text != ik.wadah) continue;
             if (!(is_punct(t[i + 1], ".") || is_punct(t[i + 1], "->"))) continue;
             if (t[i + 2].kind != TokKind::Ident) continue;
@@ -1103,6 +1212,8 @@ Temuan periksa_wadah_geser(const std::vector<Token>& t) {
                                    metode == "clear" || metode == "assign" ||
                                    metode == "pop_back";
             if (!penggeser) continue;
+            // satu laporan per pemakaian referensi; pelompat ke push_back
+            // PERTAMA yang menggeser setelah ikatan dibuat.
             for (std::size_t k = i + 3; k < akhir; ++k) {
                 if (t[k].kind != TokKind::Ident || t[k].text != ik.ref) continue;
                 if (k >= 1 && (is_punct(t[k - 1], ".") || is_punct(t[k - 1], "->"))) {
@@ -1112,8 +1223,9 @@ Temuan periksa_wadah_geser(const std::vector<Token>& t) {
                                    "referensi '" + ik.ref + "' ke elemen '" + ik.wadah +
                                        "' bisa menggantung setelah '" + metode + "()' di baris " +
                                        std::to_string(t[i].line)});
-                break;
+                break;  // satu pemakaian → satu laporan
             }
+            break;  // satu penggeser → satu laporan
         }
     }
     return masalah;
@@ -1133,10 +1245,11 @@ Temuan periksa_setelah_pindah(const std::vector<Token>& t) {
         const std::string nama = t[i + 2].text;
         // cari pemakaian berikutnya HANYA di badan fungsi yang sama — nama sama
         // di fungsi lain bukan pelanggaran.
-        const std::size_t buka = badan_terbuka(t, i);
-        const std::size_t akhir = (buka != 0) ? badan_tertutup(t, buka) : t.size();
+        const std::size_t fb = badan_fungsi(t, i);
+        const std::size_t akhir = (fb != 0) ? badan_tertutup(t, fb) : t.size();
         for (std::size_t k = i + 3; k < akhir; ++k) {
             if (t[k].kind != TokKind::Ident || t[k].text != nama) continue;
+            if (tampak_seperti_deklarasi(t, k)) break;  // variabel BARU bernama sama → selesai
             if (k >= 1 && (is_punct(t[k - 1], ".") || is_punct(t[k - 1], "->"))) continue;  // anggota
             // penugasan ulang menghidupkan objek → aman sejak titik itu
             if (k + 1 < t.size() && is_punct(t[k + 1], "=") && k > 0 &&
@@ -1348,6 +1461,10 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
                 toks[i - 1].text == "operator") {
                 matched = false;
             }
+            // "= delete" (fungsi anggota terhapus) BUKAN ekspresi delete
+            if (matched && t.text == "delete" && i > 0 && is_punct(toks[i - 1], "=")) {
+                matched = false;
+            }
             if (matched) { aturan = &r; break; }
         }
         if (!aturan) continue;
@@ -1364,6 +1481,7 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
             if (s.line == t.line || s.line + 1 == t.line) { ditangguhkan = true; break; }
         }
         if (ditangguhkan) { ++scan.suppressed; continue; }
+        if (sudah_tercatat(scan, t.line, aturan->id)) continue;  // satu sebab per baris
 
         Violation v;
         v.file = path;
@@ -1393,7 +1511,7 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
         {"union", periksa_union(toks)},
         {"vector-bounds", periksa_wadah(toks)},
         {"dangling-return", periksa_return_lokal(toks)},
-        {"uninitialized-use", periksa_uninit(toks)},
+        {"uninitialized-use", periksa_uninit(toks, indeks)},
         {"null-deref", periksa_null(toks)},
         {"copy-size", periksa_ukuran_salin(toks)},
         {"container-resize", periksa_wadah_geser(toks)},
@@ -1419,6 +1537,7 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
                 if (s.line == line || s.line + 1 == line) { ditangguhkan = true; break; }
             }
             if (ditangguhkan) { ++scan.suppressed; continue; }
+            if (sudah_tercatat(scan, line, aturan->id)) continue;  // satu sebab per baris
 
             Violation v;
             v.file = path;

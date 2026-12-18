@@ -18,6 +18,8 @@ struct FunctionInfo {
     bool membebaskan = false;    // badan fungsi memuat free/delete
     bool pengalokasi = false;    // mengembalikan memori hasil malloc/new
     bool sadar_ukuran = false;   // parameternya memuat penunjuk + ukuran
+    bool param_keluar = false;   // punya parameter non-const reference/pointer
+                                  // (calon parameter KELUARAN: f(x) mengisi x)
 };
 
 struct ProjectIndex {
@@ -34,6 +36,10 @@ struct ProjectIndex {
     bool sadar_ukuran(const std::string& nama) const {
         const auto it = fungsi.find(nama);
         return it != fungsi.end() && it->second.sadar_ukuran;
+    }
+    bool ada_param_keluar(const std::string& nama) const {
+        const auto it = fungsi.find(nama);
+        return it != fungsi.end() && it->second.param_keluar;
     }
 };
 

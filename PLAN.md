@@ -229,6 +229,19 @@ Total: **± 4–5 minggu part-time**.
       → semua **0 salah tuduh**; canary aman 35, canary rusak 19.
       Uji-diri (tcpp bersih pada kodenya sendiri) jadi bagian `selftest.sh`.
       `./selftest.sh` = **66/66 lulus**.
+- [x] **Fase 8 selesai** (19 Desember 2026): perbaikan dari **issue #1** —
+      uji pada proyek nyata (main.cpp 512 KB hasil generator + 9 berkas `.inc`
+      tulisan tangan). Diperbaiki: (a) ekstensi `.inc/.hxx/.ipp/.inl/.tpp`
+      kini dipindai + peringatan berkas dilewati; (b) laporan ganda
+      digabung (satu sebab per baris+aturan); (c) `container-resize` dibatasi
+      badan fungsi (FP lintas-lingkup); (d) `= delete` tidak lagi dibaca
+      sebagai ekspresi delete; (e) parameter keluaran non-const reference
+      (f(s,i,cp,n)) tidak lagi dituduh `uninitialized-use`; (f) penjaga
+      `if (d.mu)` diakui; (g) `return it->second` (anggota milik wadah) tidak
+      lagi dituduh `dangling-return`; (h) variabel yang dideklarasikan ulang
+      (shadowing) tidak lagi memicu `use-after-move`; (i) pola `append(buf,len)`
+      dilepas; (j) `build.sh` & `selftest.sh` otomatis memilih
+      clang++/g++/c++. `./selftest.sh` = **76/76 lulus**.
 - [x] **Fase 7 selesai** (19 Desember 2026): **analisis lintas-berkas**.
       `bangun_indeks()` membaca semua berkas → indeks fungsi (membebaskan /
       pengalokasi / sadar-ukuran), lalu dipakai tiap pemindaian. Kapabilitas

@@ -10,13 +10,13 @@ urusan `clang++`/`g++` — `tcpp` cuma menjaga pintu.
 ## 1. Mulai cepat
 
 ```bash
-./build.sh                 # bangun tcpp sekali saja (butuh clang++ atau g++)
+./build.sh                 # bangun tcpp sekali saja (clang++ → g++ otomatis)
 ./tcpp hello.cpp           # periksa satu berkas
 ./tcpp src/                # periksa seluruh folder
 ./tcpp report src/         # laporan lengkap (zona, utang, rasio)
 ./tcpp flags               # saran flag keamanan untuk compiler-mu
 ./tcpp --explain <aturan>  # penjelasan satu aturan + contoh aman & berbahaya
-./selftest.sh              # buktikan alat ini bekerja (70 tes)
+./selftest.sh              # buktikan alat ini bekerja (76 tes)
 ```
 
 Kode keluar (pentuk untuk Makefile/CI):
@@ -119,6 +119,11 @@ add_dependencies(app pemeriksa)
 
 ## 7. Batas jujur (baca sebelum percaya)
 
+- Ekstensi yang dipindai: `.cpp .cc .cxx .c .C .hpp .hh .h` **dan**
+  `.inc .hxx .ipp .inl .tpp .c++` (berkas tulisan tangan yang sering justru
+  bukan hasil generator). Berkas dengan ekstensi lain **dilewati dengan
+  peringatan**, bukan diam-diam.
+- Satu sebab per (baris, aturan): laporan tidak berganda.
 - `tcpp` memeriksa **pola lokal** plus satu lapis **lintas-berkas** (indeks
   fungsi: siapa yang membebaskan, siapa yang mengalokasi, siapa yang tahu
   ukuran). Ia tidak membuktikan program bebas bug.
@@ -138,12 +143,14 @@ add_dependencies(app pemeriksa)
 
 ## 8. Kualitas: pembuktian, bukan klaim
 
-`./selftest.sh` (70 tes) menjaga delapan hal sekaligus:
+`./selftest.sh` (76 tes) menjaga delapan hal sekaligus:
 
 1. 19 canary rusak harus tertangkap di baris yang tepat.
-2. 35 canary aman **tidak boleh** salah tuduh (termasuk `operator new`,
-   `snprintf` berukuran eksplisit, `sizeof`, `&x`, makro, structured binding,
-   helper free, referensi sebelum `push_back`, …).
+2. 41 canary aman **tidak boleh** salah tuduh (termasuk `operator new`,
+   `= delete`, parameter keluaran, `snprintf` berukuran eksplisit, `sizeof`,
+   `&x`, makro, structured binding, helper free, `append(buf, len)`,
+   penjaga anggota, referensi sebelum `push_back`, variabel yang
+   dideklarasikan ulang, …).
 3. Zona unsafe (blok + atribut).
 4. Makefile berhenti sebelum compile.
 5. `report`, `flags`, `--explain`.
