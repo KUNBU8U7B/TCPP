@@ -70,8 +70,9 @@ struct Violation {
     std::string rule_id;
     Severity severity = Severity::Error;
     std::string code_line;          // isi baris yang dinyatakan
-    std::string message;            // sebab
-    std::string suggest;            // saran
+    std::string message;            // sebab (ringkas, dari aturan)
+    std::string suggest;            // saran (umum, bisa diubah pengguna)
+    std::string label;              // penjelasan SPESIFIK di tanda ^ (dari detektor)
 };
 
 struct FileScan {

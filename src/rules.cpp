@@ -1490,7 +1490,8 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
         v.rule_id = aturan->id;
         v.severity = aturan->severity;
         v.code_line = (t.line >= 1 && t.line <= lines.size()) ? lines[t.line - 1] : "";
-        v.message = aturan->message + " (ditemukan di kolom " + std::to_string(t.col) + ")";
+        v.message = aturan->message;
+        v.label = "ditemukan: " + t.text;
         v.suggest = aturan->suggest;
         if (v.rule_id == "raw-new-delete") {
             const bool bentuk_array = v.code_line.find('[') != std::string::npos;
@@ -1546,7 +1547,8 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
             v.rule_id = aturan->id;
             v.severity = aturan->severity;
             v.code_line = (line >= 1 && line <= lines.size()) ? lines[line - 1] : "";
-            v.message = aturan->message + " — " + isi.detail;
+            v.message = aturan->message;
+            v.label = isi.detail;
             v.suggest = aturan->suggest;
             scan.violations.push_back(v);
         }

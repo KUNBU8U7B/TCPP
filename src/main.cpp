@@ -29,6 +29,8 @@ void print_help() {
         "  --strict-budget    anggaran unsafe 2%% juga menghentikan (kode keluar 1)\n"
         "  --explain [aturan] penjelasan satu aturan (contoh aman & berbahaya)\n"
         "  --config FILE      pakai berkas aturan tertentu (bawaan: ./tcpp.toml bila ada)\n"
+        "  --json             keluaran JSON (untuk editor/CI)\n"
+        "  --color MODE       auto (bawaan) | always | never\n"
         "\n"
         "kode keluar: 0 bersih · 1 ada pelanggaran fatal · 2 masalah alat/aturan\n");
 }
@@ -70,6 +72,7 @@ int main(int argc, char** argv) {
     std::string config_path;
     std::optional<tcpp::Action> mode_override;
     bool strict_budget = false;
+    bool keluaran_json = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -89,6 +92,21 @@ int main(int argc, char** argv) {
             return tcpp::kExitClean;
         } else if (a == "--gate") {
             mode_override = tcpp::Action::Gate;
+        } else if (a == "--no-color" || a == "--color=never" || a == "--color=none") {
+            tcpp::set_warna(tcpp::Warna::Never);
+        } else if (a == "--color=always" || a == "--color=force") {
+            tcpp::set_warna(tcpp::Warna::Always);
+        } else if (a == "--color=auto") {
+            tcpp::set_warna(tcpp::Warna::Auto);
+        } else if (a == "--color") {
+            if (i + 1 < argc) {
+                const std::string m = argv[++i];
+                if (m == "always" || m == "force") tcpp::set_warna(tcpp::Warna::Always);
+                else if (m == "never" || m == "none") tcpp::set_warna(tcpp::Warna::Never);
+                else if (m == "auto") tcpp::set_warna(tcpp::Warna::Auto);
+            }
+        } else if (a == "--json") {
+            keluaran_json = true;
         } else if (a == "--strict-budget") {
             strict_budget = true;
         } else if (a == "--config") {
@@ -156,9 +174,11 @@ int main(int argc, char** argv) {
                     dilewat);
     }
 
-    std::printf("kebijakan: %zu aturan | mode: %s | anggaran unsafe: %.1f%% | sumber: %s\n",
-                cfg.bans.size(), tcpp::action_name(cfg.policy.action),
-                cfg.policy.unsafe_budget * 100.0, cfg.source.c_str());
+    if (!keluaran_json) {
+        std::printf("kebijakan: %zu aturan | mode: %s | anggaran unsafe: %.1f%% | sumber: %s\n",
+                    cfg.bans.size(), tcpp::action_name(cfg.policy.action),
+                    cfg.policy.unsafe_budget * 100.0, cfg.source.c_str());
+    }
 
     // baca semua berkas lebih dulu, lalu bangun indeks antar-fungsi supaya
     // pemeriksaan bisa lintas-berkas: free di berkas lain, fungsi yang tahu
@@ -182,7 +202,7 @@ int main(int argc, char** argv) {
 
         if (cfg.policy.action != tcpp::Action::Off) {
             for (const tcpp::Violation& v : s.violations) {
-                tcpp::print_violation(v);
+                if (!keluaran_json) tcpp::print_violation(v);
                 ++t.violations;
                 if (v.severity == tcpp::Severity::Error && cfg.policy.action != tcpp::Action::Warn) {
                     ++t.fatal;
@@ -207,8 +227,9 @@ int main(int argc, char** argv) {
                                      : 0.0;
     t.over_budget = total_lines > 0 && t.unsafe_ratio > cfg.policy.unsafe_budget;
 
-    if (cfg.policy.action != tcpp::Action::Off) tcpp::print_summary(t, cfg);
+    if (cfg.policy.action != tcpp::Action::Off && !keluaran_json) tcpp::print_summary(t, cfg);
     if (command == "report") tcpp::print_report(scans, t, cfg);
+    if (keluaran_json) tcpp::print_json(scans, cfg);
 
     if (t.fatal > 0) return tcpp::kExitViolation;
     // anggaran unsafe dihormati sebagai gerbang hanya bila diminta eksplisit

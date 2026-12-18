@@ -187,6 +187,27 @@ fi
     && ok "nama sama di berkas berbeda tidak saling menuduh" \
     || bad "nama sama di berkas berbeda memicu tuduhan palsu"
 
+echo "== 9. Kualitas pesan (seperti Rust) =="
+out="$("$TCPP" --no-color "$ROOT/canary/rusak/dangling_ref.cpp" 2>&1)"
+printf '%s' "$out" | grep -q '\^\^\^\^' && ok "tanda ^ selebar token bermasalah" \
+    || bad "tanda ^ belum selebar token"
+printf '%s' "$out" | grep -q "perbaiki :" && ok "ada baris 'perbaiki' (solusi konkret)" \
+    || bad "tidak ada baris 'perbaiki'"
+# warna nyala hanya bila diminta
+if "$TCPP" --color=always "$ROOT/canary/rusak/simple" >/dev/null 2>&1; then :; fi
+warna="$("$TCPP" --color=always "$ROOT/canary/rusak/new_delete.cpp" 2>&1)"
+printf '%s' "$warna" | grep -q $'\x1b\[1;31m' && ok "warna aktif dengan --color=always" \
+    || bad "warna tidak aktif dengan --color=always"
+polos="$("$TCPP" --no-color "$ROOT/canary/rusak/new_delete.cpp" 2>&1)"
+printf '%s' "$polos" | grep -q $'\x1b' && bad "--no-color masih memuat kode warna" \
+    || ok "--no-color bersih dari kode warna"
+# keluaran JSON untuk editor/CI
+js="$("$TCPP" --json "$ROOT/canary/rusak/array_lewat.cpp" 2>&1)"
+[ "$(printf '%s' "$js" | head -1)" = "[" ] && ok "--json menghasilkan array JSON" \
+    || bad "--json bukan array JSON"
+printf '%s' "$js" | grep -q '"line":10' && ok "--json memuat baris & kolom" \
+    || bad "--json tidak memuat lokasi"
+
 echo
 echo "hasil: $lulus lulus, $gagal gagal"
 [ "$gagal" -eq 0 ] || exit 1

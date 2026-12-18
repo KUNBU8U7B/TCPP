@@ -8,6 +8,13 @@
 
 namespace tcpp {
 
+// warna keluaran: auto (hanya ke terminal) | always | never
+enum class Warna { Auto, Always, Never };
+
+void set_warna(Warna mode);
+bool warna_aktif();
+std::string warnai(const char* kode, const std::string& teks);
+
 struct Totals {
     std::size_t files = 0;
     std::size_t violations = 0;
@@ -26,5 +33,6 @@ void print_report(const std::vector<FileScan>& scans, const Totals& t, const Con
 void print_flags();
 void print_rule_explain(const std::string& id);   // tcpp --explain <aturan>
 void print_rule_list();                          // tcpp --explain (tanpa argumen)
+void print_json(const std::vector<FileScan>& scans, const Config& cfg);  // --json
 
 }  // namespace tcpp

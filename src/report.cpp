@@ -1,21 +1,131 @@
 // report.cpp — keluaran tcpp: pelanggaran, ringkasan, laporan, saran flag.
 #include "tcpp/report.hpp"
 
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace tcpp {
 
+// ── warna (ANSI) ───────────────────────────────────────────────────────────
+namespace {
+Warna g_warna = Warna::Auto;
+
+bool terminal_interaktif() {
+    const char* term = std::getenv("TERM");
+    if (term != nullptr && std::string(term) == "dumb") return false;
+    return isatty(fileno(stdout)) != 0;
+}
+}  // namespace
+
+void set_warna(Warna mode) { g_warna = mode; }
+
+bool warna_aktif() {
+    if (g_warna == Warna::Never) return false;
+    if (g_warna == Warna::Always) return true;
+    if (std::getenv("NO_COLOR") != nullptr) return false;
+    return terminal_interaktif();
+}
+
+std::string warnai(const char* kode, const std::string& teks) {
+    if (!warna_aktif()) return teks;
+    return std::string("\x1b[") + kode + "m" + teks + "\x1b[0m";
+}
+
+namespace {
+// panjang token yang ditunjuk kolom: identifier utuh, atau 1 karakter punctuasi
+std::size_t panjang_token(const std::string& baris, std::size_t col) {
+    if (col == 0 || col > baris.size()) return 1;
+    std::size_t n = 0;
+    for (std::size_t i = col - 1; i < baris.size(); ++i) {
+        const char c = baris[i];
+        if (std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_') {
+            ++n;
+        } else if (n == 0) {
+            return 1;  // mulai dari punctuasi → satu karakter
+        } else {
+            break;
+        }
+    }
+    return n == 0 ? 1 : n;
+}
+
+// usul perbaikan KONKRET (kode, bukan prosa) bila bentuknya dikenali
+std::string usul_konkret(const std::string& aturan, const std::string& kode) {
+    if (aturan == "raw-new-delete") {
+        if (kode.find("new") != std::string::npos && kode.find('[') != std::string::npos) {
+            return "auto buf = std::make_unique<Tipe[]>(jumlah);   // dibersihkan otomatis";
+        }
+        if (kode.find("new") != std::string::npos) {
+            return "auto p = std::make_unique<Tipe>(argumen);        // dibersihkan otomatis";
+        }
+        return "hapus baris delete ini — pemilik akan membersihkan sendiri";
+    }
+    if (aturan == "dangerous-c-functions") {
+        return "snprintf(tujuan, sizeof tujuan, \"%s\", sumber);   // ukuran ikut diperiksa";
+    }
+    if (aturan == "raw-c-array") {
+        return "fungsi(nama, sizeof nama);   // atau std::span<char> / std::vector<char>";
+    }
+    if (aturan == "c-malloc-free") {
+        return "auto p = std::make_unique<Tipe>(...);   // tanpa malloc/free manual";
+    }
+    if (aturan == "reinterpret-cast") {
+        return "pakai static_cast / bit-level aman, atau tandai eksplisit sebagai zona unsafe";
+    }
+    if (aturan == "vector-bounds") {
+        return "v.at(i);   // diperiksa saat jalan (melempar kalau keluar batas)";
+    }
+    if (aturan == "uninitialized-use") {
+        return "int x = 0;   // beri nilai awal saat dideklarasikan";
+    }
+    if (aturan == "null-deref") {
+        return "if (p != nullptr) { p->...; }   // periksa lebih dulu";
+    }
+    if (aturan == "dangling-return") {
+        return "kembalikan menurut nilai (T, bukan T&/T*)";
+    }
+    if (aturan == "container-resize") {
+        return "ambil indeksnya ulang setelah wadah berubah, jangan simpan referensi";
+    }
+    if (aturan == "use-after-move") {
+        return "isi ulang objek lebih dulu, atau jangan pakai setelah std::move";
+    }
+    if (aturan == "union") {
+        return "baca hanya anggota yang terakhir ditulis (atau std::variant)";
+    }
+    if (aturan == "copy-size") {
+        return "memcpy(dst, src, sizeof dst);   // samakan dengan kapasitas tujuan";
+    }
+    return "";
+}
+}  // namespace
+
 void print_violation(const Violation& v) {
-    std::printf("x PELANGGARAN  %s:%zu:%zu   [%s] severity: %s\n", v.file.c_str(), v.line, v.col,
-                v.rule_id.c_str(), severity_name(v.severity));
+    const std::string kepala = "x PELANGGARAN  " + v.file + ":" + std::to_string(v.line) + ":" +
+                               std::to_string(v.col) + "  [" + v.rule_id + "] severity: " +
+                               severity_name(v.severity);
+    std::printf("%s\n", warnai(v.severity == Severity::Error ? "1;31" : "1;33", kepala).c_str());
+
     std::printf("   kode     : %s\n", v.code_line.c_str());
+
+    // tanda ^ di bawah token yang salah, dengan penjelasan SPESIFIK di sisinya
     std::string tanda(v.col > 0 ? v.col - 1 : 0, ' ');
-    tanda += "^";
-    std::printf("   tanda    : %s  <-- letak kesalahan\n", tanda.c_str());
-    std::printf("   sebab    : %s\n", v.message.c_str());
-    if (!v.suggest.empty()) std::printf("   saran    : %s\n", v.suggest.c_str());
+    tanda += std::string(panjang_token(v.code_line, v.col), '^');
+    if (!v.label.empty()) tanda += "  " + v.label;
+    std::printf("   tanda    : %s\n", warnai("1;31", tanda).c_str());
+
+    if (!v.message.empty()) std::printf("   sebab    : %s\n", v.message.c_str());
+
+    const std::string konkret = usul_konkret(v.rule_id, v.code_line);
+    if (!konkret.empty()) {
+        std::printf("   perbaiki : %s\n", warnai("32", konkret).c_str());
+    } else if (!v.suggest.empty()) {
+        std::printf("   saran    : %s\n", v.suggest.c_str());
+    }
 }
 
 void print_summary(const Totals& t, const Config& cfg) {
@@ -85,6 +195,41 @@ void print_report(const std::vector<FileScan>& scans, const Totals& t, const Con
     std::printf("total   : %zu berkas · %zu pelanggaran (%zu fatal) · %zu zona unsafe · "
                 "rasio %.1f%%\n",
                 t.files, t.violations, t.fatal, t.zones, t.unsafe_ratio * 100.0);
+}
+
+// keluaran JSON untuk editor/CI (semua tulisan sendiri, tanpa pustaka luar)
+void print_json(const std::vector<FileScan>& scans, const Config& cfg) {
+    (void)cfg;
+    auto esc = [](const std::string& s) {
+        std::string out;
+        for (char c : s) {
+            if (c == '"' || c == '\\') { out += '\\'; out += c; }
+            else if (c == '\n') out += "\\n";
+            else if (c == '\t') out += "\\t";
+            else out += c;
+        }
+        return out;
+    };
+
+    std::printf("[\n");
+    bool pertama = true;
+    std::size_t jumlah = 0;
+    for (const FileScan& s : scans) {
+        for (const Violation& v : s.violations) {
+            if (!pertama) std::printf(",\n");
+            pertama = false;
+            ++jumlah;
+            std::printf(
+                "  {\"file\":\"%s\",\"line\":%zu,\"col\":%zu,\"rule\":\"%s\",\"severity\":\"%s\","
+                "\"message\":\"%s\",\"label\":\"%s\",\"fix\":\"%s\"}",
+                esc(v.file).c_str(), v.line, v.col, esc(v.rule_id).c_str(),
+                severity_name(v.severity), esc(v.message).c_str(), esc(v.label).c_str(),
+                esc(usul_konkret(v.rule_id, v.code_line)).c_str());
+        }
+    }
+    if (!pertama) std::printf("\n");
+    std::printf("]\n");
+    (void)jumlah;
 }
 
 void print_flags() {

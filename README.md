@@ -16,8 +16,24 @@ urusan `clang++`/`g++` — `tcpp` cuma menjaga pintu.
 ./tcpp report src/         # laporan lengkap (zona, utang, rasio)
 ./tcpp flags               # saran flag keamanan untuk compiler-mu
 ./tcpp --explain <aturan>  # penjelasan satu aturan + contoh aman & berbahaya
-./selftest.sh              # buktikan alat ini bekerja (76 tes)
+./tcpp --json src/         # keluaran JSON (untuk editor/CI)
+./tcpp --color=always src/ # paksa warna (default: hanya ke terminal)
+./selftest.sh              # buktikan alat ini bekerja (82 tes)
 ```
+
+## Bentuk pesan (contoh)
+
+```
+x PELANGGARAN  src/main.cpp:4:12  [dangling-return] severity: error
+   kode     :     return lokal;
+   tanda    :            ^^^^^  fungsi 'ambil' mengembalikan referensi ke variabel lokal 'lokal'
+   sebab    : pengembalian menggantung
+   perbaiki : kembalikan menurut nilai (T, bukan T&/T*)
+```
+
+Empat baris itu masing-masing menjawab: **di mana** (baris:kolom + tanda selebar
+token), **apa yang salah di titik itu** (label di tanda `^`), **kenapa** (sebab),
+dan **bagus jadi apa** (perbaikan konkret — bukan hanya prosa).
 
 Kode keluar (pentuk untuk Makefile/CI):
 
@@ -143,7 +159,7 @@ add_dependencies(app pemeriksa)
 
 ## 8. Kualitas: pembuktian, bukan klaim
 
-`./selftest.sh` (76 tes) menjaga delapan hal sekaligus:
+`./selftest.sh` (82 tes) menjaga delapan hal sekaligus:
 
 1. 19 canary rusak harus tertangkap di baris yang tepat.
 2. 41 canary aman **tidak boleh** salah tuduh (termasuk `operator new`,

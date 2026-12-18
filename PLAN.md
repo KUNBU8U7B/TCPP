@@ -229,6 +229,14 @@ Total: **± 4–5 minggu part-time**.
       → semua **0 salah tuduh**; canary aman 35, canary rusak 19.
       Uji-diri (tcpp bersih pada kodenya sendiri) jadi bagian `selftest.sh`.
       `./selftest.sh` = **66/66 lulus**.
+- [x] **Fase 9 selesai** (19 Desember 2026): **pesan setaraf Rust**.
+      (a) tanda `^` kini selebar token + **label spesifik** di sisinya (bukan
+      lagi generik); (b) baris **`perbaiki :`** berisi kode perbaikan konkret
+      (13 aturan punya penerjemahan); (c) **warna ANSI** (`--color=auto|always|never`,
+      hormat `NO_COLOR`, otomatis mati saat bukan terminal); (d) keluaran
+      **`--json`** (berkas/baris/kolom/aturan/severity/sebab/label/fix) untuk
+      editor & CI. Semua tulis sendiri, tanpa pustaka luar — TSan/UBSan tidak
+      dipakai sesuai keputusan projek. `./selftest.sh` = **82/82 lulus**.
 - [x] **Fase 8 selesai** (19 Desember 2026): perbaikan dari **issue #1** —
       uji pada proyek nyata (main.cpp 512 KB hasil generator + 9 berkas `.inc`
       tulisan tangan). Diperbaiki: (a) ekstensi `.inc/.hxx/.ipp/.inl/.tpp`
