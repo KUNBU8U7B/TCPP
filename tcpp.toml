@@ -1,0 +1,117 @@
+# tcpp.toml — buku aturan proyek (contoh setara bawaan Fase 1).
+#
+# Kalau berkas ini ADA, ia menggantikan aturan bawaan sepenuhnya — jadi
+# salin isinya dulu sebelum mengubah. Kalau berkas ini TIDAK ada, tcpp
+# memakai aturan bawaan (identik dengan isi berkas ini).
+
+[policy]
+action = gate              # off | warn | warn-error | gate
+unsafe_budget = 0.02       # maksimal 2% baris boleh berada di zona unsafe
+
+[[ban]]
+id = raw-new-delete
+match = new, delete
+severity = error
+message = manajemen memori manual mudah terlupakan saat dibersihkan: lupa hapus, hapus dua kali, atau pakai setelah hapus — pertimbangkan pengelolaan otomatis (mis. smart pointer pustaka standar)
+suggest = pertimbangkan std::unique_ptr / std::make_unique dari pustaka standar
+allow_inside = unsafe-zone
+
+[[ban]]
+id = dangerous-c-functions
+match = strcpy, sprintf, gets, strcat, alloca
+severity = error
+message = fungsi copy/format C tanpa batas rawan limpah data (buffer overflow)
+suggest = pertimbangkan versi berbatas (mis. snprintf) atau kelas string/container dari pustaka standar
+allow_inside = unsafe-zone
+
+[[ban]]
+id = reinterpret-cast
+match = reinterpret_cast
+severity = error
+message = pemaksaan ubah tipe berisiko menghasilkan perilaku tak terdefinisi
+suggest = gunakan static_cast atau struktur data yang aman; kalau memang wajib, tandai eksplisit sebagai zona unsafe
+allow_inside = unsafe-zone
+
+[[ban]]
+id = c-malloc-free
+kind = pattern
+severity = error
+message = pemakaian malloc/free tidak seimbang
+suggest = pastikan setiap malloc punya tepat satu free dan tidak dipakai setelah dibebaskan
+allow_inside = unsafe-zone
+
+# raw-c-array butuh POLA token (bukan cocok-token demi token):
+# deklarasi array sendirian TIDAK dituduh — yang dilarang adalah pola bahayanya
+# (dikirim keluar lingkup, atau indeks melewati ukuran yang dipunyai).
+[[ban]]
+id = raw-c-array
+kind = pattern
+severity = error
+message = pemakaian array C berbahaya
+suggest = jangan kirim array keluar lingkupnya (ukurannya hilang); pakai indeks dalam batas
+allow_inside = unsafe-zone
+
+[[ban]]
+id = union
+kind = pattern
+severity = error
+message = union dibaca pada anggota yang tidak sedang aktif
+suggest = baca hanya anggota yang terakhir ditulis; kalau perlu tipe ganda aman, pertimbangkan std::variant dari pustaka standar
+allow_inside = unsafe-zone
+
+# ── Fase 5: pola bug yang di Rust ditolak compiler ────────────────────────
+[[ban]]
+id = vector-bounds
+kind = pattern
+severity = error
+message = indeks berlebih
+suggest = pakai indeks di bawah ukuran, atau .at() agar diperiksa saat jalan
+allow_inside = unsafe-zone
+
+[[ban]]
+id = dangling-return
+kind = pattern
+severity = error
+message = pengembalian menggantung
+suggest = kembalikan menurut nilai, atau kembalikan penunjuk milik pemanggil
+allow_inside = unsafe-zone
+
+[[ban]]
+id = uninitialized-use
+kind = pattern
+severity = error
+message = variabel belum diisi saat dipakai
+suggest = beri nilai awal saat dideklarasikan
+allow_inside = unsafe-zone
+
+[[ban]]
+id = null-deref
+kind = pattern
+severity = error
+message = penunjuk null dipakai tanpa diperiksa
+suggest = periksa penunjuk lebih dulu, atau hindari penunjuk yang bisa null
+allow_inside = unsafe-zone
+
+[[ban]]
+id = copy-size
+kind = pattern
+severity = error
+message = ukuran salinan melewati ukuran tujuan
+suggest = samakan ukuran salinan dengan kapasitas tujuan, atau pakai sizeof tujuan
+allow_inside = unsafe-zone
+
+[[ban]]
+id = container-resize
+kind = pattern
+severity = error
+message = referensi ke elemen wadah berisiko menggantung
+suggest = jangan pakai referensi/pointer elemen setelah push_back/erase/insert/resize/clear
+allow_inside = unsafe-zone
+
+[[ban]]
+id = use-after-move
+kind = pattern
+severity = error
+message = objek dipakai setelah dipindah
+suggest = setelah std::move, objek sumber tidak dapat diandalkan — jangan dibaca
+allow_inside = unsafe-zone

@@ -1,0 +1,3 @@
+/tcpp
+*.o
+build/
