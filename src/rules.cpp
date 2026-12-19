@@ -173,14 +173,18 @@ std::string fungsi_pemanggil(const std::vector<Token>& t, std::size_t i);
 bool fungsi_membebaskan(const std::vector<Token>& t, const std::string& nama);
 bool didefinisikan_lokal(const std::vector<Token>& t, const std::string& nama);
 bool argumen_kedua_mirip_ukuran(const std::vector<Token>& t, std::size_t i);
+bool kata_kunci_kontrol(const std::string& w);
 
 // apakah token di indeks k tampak seperti DEKLARASI variabel baru?
 // (T x; / T& x : / T* x = / T x =) — penting untuk membedakan variabel yang
 // dideklarasikan ulang (shadowing) dari pemakaian objek yang sama.
 bool tampak_seperti_deklarasi(const std::vector<Token>& t, std::size_t k) {
     if (k + 1 >= t.size() || t[k].kind != TokKind::Ident) return false;
-    const bool ikut_tipe = k >= 1 && t[k - 1].kind == TokKind::Ident;          // T x
-    const bool ikut_penunjuk = k >= 1 && (is_punct(t[k - 1], "&") || is_punct(t[k - 1], "*"));
+    const bool ikut_tipe = k >= 1 && t[k - 1].kind == TokKind::Ident &&
+                           !kata_kunci_kontrol(t[k - 1].text);  // "return r;" bukan T r
+    // "T* p" = deklarasi; "*p" (mis. return *p;) = dereference, BUKAN deklarasi
+    const bool ikut_penunjuk = k >= 2 && (is_punct(t[k - 1], "&") || is_punct(t[k - 1], "*")) &&
+                               t[k - 2].kind == TokKind::Ident && !kata_kunci_kontrol(t[k - 2].text);
     if (!ikut_tipe && !ikut_penunjuk) return false;
     return is_punct(t[k + 1], ";") || is_punct(t[k + 1], "=") || is_punct(t[k + 1], ",") ||
            is_punct(t[k + 1], ":") || is_punct(t[k + 1], ")") || is_punct(t[k + 1], "{");
@@ -360,9 +364,16 @@ std::vector<ArrayDecl> kumpulkan_array_c(const std::vector<Token>& t) {
 Temuan periksa_array_c(const std::vector<Token>& t, const ProjectIndex* indeks) {
     Temuan masalah;
     for (const ArrayDecl& d : kumpulkan_array_c(t)) {
-        for (std::size_t i = 0; i < t.size(); ++i) {
+        // Pemakaian array hanya dinilai di BADAN FUNGSI tempat ia dideklarasikan.
+        // Tanpa batas ini, variabel bernama sama di fungsi lain tertuduh — itulah
+        // sumber pelanggaran terbanyak di Issue #2.
+        const std::size_t fb = badan_fungsi(t, d.name_index);
+        const std::size_t mulai = (fb != 0) ? fb : 0;
+        const std::size_t akhir = (fb != 0) ? badan_tertutup(t, fb) : t.size();
+        for (std::size_t i = mulai; i < akhir; ++i) {
             if (t[i].kind != TokKind::Ident || t[i].text != d.name) continue;
             if (i == d.name_index) continue;  // titik deklarasinya sendiri
+            if (tampak_seperti_deklarasi(t, i)) continue;  // variabel BARU bernama sama
 
             auto prev_is = [&](const char* s) {
                 return i > 0 && is_punct(t[i - 1], s);
@@ -869,6 +880,12 @@ Temuan periksa_uninit(const std::vector<Token>& t, const ProjectIndex* indeks) {
         if (t[i + 1].kind != TokKind::Ident) continue;
         if (!is_punct(t[i + 2], ";")) continue;  // tanpa nilai awal
         if (di_tipe[i]) continue;                // anggota struct/class
+        // "typedef uint16_t stbi__uint16;" / "using X = ..." → nama TIPE, bukan
+        // variabel yang perlu diisi (Issue #6).
+        if (i >= 1 && t[i - 1].kind == TokKind::Ident &&
+            (t[i - 1].text == "typedef" || t[i - 1].text == "using")) {
+            continue;
+        }
         dek.push_back({t[i + 1].text, i + 1});
     }
 
@@ -876,6 +893,12 @@ Temuan periksa_uninit(const std::vector<Token>& t, const ProjectIndex* indeks) {
         bool alamat_dilewat = false;  // f(&x) → calon inisialisasi; jangan dikaku
         for (std::size_t i = d.idx + 1; i < t.size(); ++i) {
             if (t[i].kind != TokKind::Ident || t[i].text != d.name) continue;
+            // dipakai sebagai NAMA TIPE (mis. "uint16_t x") → bukan pembacaan nilai
+            if (i + 1 < t.size() &&
+                (t[i + 1].kind == TokKind::Ident || is_punct(t[i + 1], "*") ||
+                 is_punct(t[i + 1], "&") || is_punct(t[i + 1], "<") || is_punct(t[i + 1], "::"))) {
+                continue;
+            }
             // alamat diambil (&x) atau sizeof(x) TIDAK membaca nilai → bukan pelanggaran
             if (i >= 1 && is_punct(t[i - 1], "&")) {
                 // dilewatkan sebagai argumen fungsi: isi(&x) → anggap diisi di sana
@@ -1216,6 +1239,7 @@ Temuan periksa_wadah_geser(const std::vector<Token>& t) {
             // PERTAMA yang menggeser setelah ikatan dibuat.
             for (std::size_t k = i + 3; k < akhir; ++k) {
                 if (t[k].kind != TokKind::Ident || t[k].text != ik.ref) continue;
+                if (tampak_seperti_deklarasi(t, k)) break;  // variabel BARU bernama sama → selesai
                 if (k >= 1 && (is_punct(t[k - 1], ".") || is_punct(t[k - 1], "->"))) {
                     continue;  // b.first — anggota, bukan variabel 'first'
                 }
@@ -1242,13 +1266,20 @@ Temuan periksa_setelah_pindah(const std::vector<Token>& t) {
         }
         if (!is_punct(t[i + 1], "(")) continue;
         if (t[i + 2].kind != TokKind::Ident) continue;
-        const std::string nama = t[i + 2].text;
+        // std::move(r.nama) memindahkan ANGGOTA 'nama', bukan seluruh objek 'r';
+        // std::move(r) memindahkan seluruh objek. Keduanya dilacak terpisah.
+        const std::string objek = t[i + 2].text;
+        const std::string anggota =
+            (i + 4 < t.size() && (is_punct(t[i + 3], ".") || is_punct(t[i + 3], "->")) &&
+             t[i + 4].kind == TokKind::Ident)
+                ? t[i + 4].text
+                : "";
         // cari pemakaian berikutnya HANYA di badan fungsi yang sama — nama sama
         // di fungsi lain bukan pelanggaran.
         const std::size_t fb = badan_fungsi(t, i);
         const std::size_t akhir = (fb != 0) ? badan_tertutup(t, fb) : t.size();
         for (std::size_t k = i + 3; k < akhir; ++k) {
-            if (t[k].kind != TokKind::Ident || t[k].text != nama) continue;
+            if (t[k].kind != TokKind::Ident || t[k].text != objek) continue;
             if (tampak_seperti_deklarasi(t, k)) break;  // variabel BARU bernama sama → selesai
             if (k >= 1 && (is_punct(t[k - 1], ".") || is_punct(t[k - 1], "->"))) continue;  // anggota
             // penugasan ulang menghidupkan objek → aman sejak titik itu
@@ -1256,10 +1287,21 @@ Temuan periksa_setelah_pindah(const std::vector<Token>& t) {
                 !is_punct(t[k - 1], "*") && !is_punct(t[k - 1], "&")) {
                 break;
             }
-            masalah.push_back({t[k].line, t[k].col,
-                               "objek '" + nama +
-                                   "' dipakai setelah dipindah (std::move) — isinya tidak dapat diandalkan"});
-            break;
+            if (anggota.empty()) {
+                masalah.push_back({t[k].line, t[k].col,
+                                   "objek '" + objek +
+                                       "' dipakai setelah dipindah (std::move) — isinya tidak dapat diandalkan"});
+                break;
+            }
+            // untuk anggota: hanya tuduh bila anggota yang SAMA dipakai lagi;
+            // anggota lain (r.uri setelah r.name dipindah) masih utuh.
+            if (k + 2 < t.size() && (is_punct(t[k + 1], ".") || is_punct(t[k + 1], "->")) &&
+                t[k + 2].kind == TokKind::Ident && t[k + 2].text == anggota) {
+                masalah.push_back({t[k].line, t[k].col,
+                                   "anggota '" + objek + "." + anggota +
+                                       "' dipakai setelah dipindah (std::move) — isinya tidak dapat diandalkan"});
+                break;
+            }
         }
     }
     return masalah;

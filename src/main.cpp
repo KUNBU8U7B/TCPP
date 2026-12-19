@@ -30,9 +30,19 @@ void print_help() {
         "  --explain [aturan] penjelasan satu aturan (contoh aman & berbahaya)\n"
         "  --config FILE      pakai berkas aturan tertentu (bawaan: ./tcpp.toml bila ada)\n"
         "  --json             keluaran JSON (untuk editor/CI)\n"
+        "  --exclude <pola>   lewati berkas/folder (boleh diulang; mis. vendor/)\n"
         "  --color MODE       auto (bawaan) | always | never\n"
         "\n"
         "kode keluar: 0 bersih · 1 ada pelanggaran fatal · 2 masalah alat/aturan\n");
+}
+
+// apakah berkas ini dicecualikan? cocokkan potongan path (mis. "vendor/")
+bool dicecualikan(const std::string& jalur, const std::vector<std::string>& daftar) {
+    for (const std::string& pola : daftar) {
+        if (pola.empty()) continue;
+        if (jalur.find(pola) != std::string::npos) return true;
+    }
+    return false;
 }
 
 bool is_source(const fs::path& p) {
@@ -45,21 +55,23 @@ bool is_source(const fs::path& p) {
 }
 
 void collect(const fs::path& p, std::vector<std::string>& out, bool& ok,
-             std::size_t& dilewat) {
+             std::size_t& dilewat, const std::vector<std::string>& kecualikan) {
     std::error_code ec;
     if (fs::is_directory(p, ec)) {
         for (auto it = fs::recursive_directory_iterator(p, ec);
              it != fs::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) break;
             if (!it->is_regular_file(ec)) continue;
+            const std::string jalur = it->path().string();
+            if (dicecualikan(jalur, kecualikan)) continue;
             if (is_source(it->path())) {
-                out.push_back(it->path().string());
+                out.push_back(jalur);
             } else if (it->path().has_extension()) {
                 ++dilewat;  // berpotensi C++ tapi ekstensinya tak dikenal
             }
         }
     } else if (fs::is_regular_file(p, ec)) {
-        out.push_back(p.string());
+        if (!dicecualikan(p.string(), kecualikan)) out.push_back(p.string());
     } else {
         ok = false;
     }
@@ -73,6 +85,7 @@ int main(int argc, char** argv) {
     std::optional<tcpp::Action> mode_override;
     bool strict_budget = false;
     bool keluaran_json = false;
+    std::vector<std::string> kecualikan_cli;
 
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -107,6 +120,8 @@ int main(int argc, char** argv) {
             }
         } else if (a == "--json") {
             keluaran_json = true;
+        } else if (a == "--exclude") {
+            if (i + 1 < argc) kecualikan_cli.push_back(argv[++i]);
         } else if (a == "--strict-budget") {
             strict_budget = true;
         } else if (a == "--config") {
@@ -159,10 +174,14 @@ int main(int argc, char** argv) {
         return tcpp::kExitToolError;
     }
 
+    // daftar pengecualian: dari berkas aturan + dari CLI
+    std::vector<std::string> kecualikan = cfg.exclude;
+    for (const std::string& k : kecualikan_cli) kecualikan.push_back(k);
+
     std::vector<std::string> files;
     bool ok = true;
     std::size_t dilewat = 0;
-    for (const std::string& p : positional) collect(p, files, ok, dilewat);
+    for (const std::string& p : positional) collect(p, files, ok, dilewat, kecualikan);
     if (!ok || files.empty()) {
         std::fprintf(stderr, "galat: berkas/folder tidak ditemukan\n");
         return tcpp::kExitToolError;

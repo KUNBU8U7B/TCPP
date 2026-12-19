@@ -140,6 +140,8 @@ Config load_config(const std::string& path) {
                 c.bans.push_back(BanRule{});
                 current_ban = &c.bans.back();
                 section = "ban";
+            } else if (name == "exclude") {
+                section = "exclude";
             } else {
                 c.errors.push_back("baris " + baris + ": bagian tak dikenal [[" + name + "]]");
                 current_ban = nullptr;
@@ -199,6 +201,11 @@ Config load_config(const std::string& path) {
             Action a;
             if (parse_action(to_lower(value), a)) c.policy.action = a;
             else c.errors.push_back("baris " + baris + ": action tak dikenal");
+        } else if (key == "paths" && section == "exclude") {
+            for (const std::string& m : split(value, ',')) {
+                std::string s = trim(m);
+                if (!s.empty()) c.exclude.push_back(s);
+            }
         } else if (key == "unsafe_budget") {
             try {
                 c.policy.unsafe_budget = std::stod(value);

@@ -187,7 +187,29 @@ fi
     && ok "nama sama di berkas berbeda tidak saling menuduh" \
     || bad "nama sama di berkas berbeda memicu tuduhan palsu"
 
-echo "== 9. Kualitas pesan (seperti Rust) =="
+echo "== 9. Pengecualian berkas/direktori (vendor/) =="
+# tanpa --exclude: 3 pelanggaran (app + vendor)
+n_seluruh=$("$TCPP" "$ROOT/canary/exclude" 2>&1 | grep -cE "PELANGGARAN")
+if [ "$n_seluruh" -eq 3 ]; then
+    ok "tanpa --exclude: 3 pelanggaran (app + vendor)"
+else
+    bad "tanpa --exclude: harapan 3, dapat $n_seluruh"
+fi
+# dengan --exclude vendor/: 1 pelanggaran (hanya app)
+n_eksklusif=$("$TCPP" --exclude vendor/ "$ROOT/canary/exclude" 2>&1 | grep -cE "PELANGGARAN")
+if [ "$n_eksklusif" -eq 1 ]; then
+    ok "--exclude vendor/: 1 pelanggaran (hanya app)"
+else
+    bad "--exclude vendor/: harapan 1, dapat $n_eksklusif"
+fi
+# output exclude tidak boleh menyebut vendor
+if "$TCPP" --exclude vendor/ "$ROOT/canary/exclude" 2>&1 | grep -q vendor; then
+    bad "--exclude vendor/ tampa menyebut vendor di output"
+else
+    ok "--exclude vendor/ tidak menyebut vendor dalam output"
+fi
+
+echo "== 10. Kualitas pesan (seperti Rust) =="
 out="$("$TCPP" --no-color "$ROOT/canary/rusak/dangling_ref.cpp" 2>&1)"
 printf '%s' "$out" | grep -q '\^\^\^\^' && ok "tanda ^ selebar token bermasalah" \
     || bad "tanda ^ belum selebar token"

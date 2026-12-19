@@ -18,7 +18,7 @@ urusan `clang++`/`g++` — `tcpp` cuma menjaga pintu.
 ./tcpp --explain <aturan>  # penjelasan satu aturan + contoh aman & berbahaya
 ./tcpp --json src/         # keluaran JSON (untuk editor/CI)
 ./tcpp --color=always src/ # paksa warna (default: hanya ke terminal)
-./selftest.sh              # buktikan alat ini bekerja (82 tes)
+./selftest.sh              # buktikan alat ini bekerja (85 tes)
 ```
 
 ## Bentuk pesan (contoh)
@@ -139,6 +139,24 @@ add_dependencies(app pemeriksa)
   `.inc .hxx .ipp .inl .tpp .c++` (berkas tulisan tangan yang sering justru
   bukan hasil generator). Berkas dengan ekstensi lain **dilewati dengan
   peringatan**, bukan diam-diam.
+
+## 7a. Pengecualian berkas/direktori (`--exclude`, `[[exclude]]`)
+
+Pustaka pihak ketiga (`vendor/`, `third_party/`) tidak harus dipindai:
+
+```toml
+# tcpp.toml
+[[exclude]]
+paths = "vendor/", "third_party/", "build/"
+```
+
+atau dari baris perintah:
+
+```bash
+tcpp --exclude vendor/ --exclude build/ src/
+```
+
+Path yang mengandung pola tersebut akan dilewati sepenuhnya.
 - Satu sebab per (baris, aturan): laporan tidak berganda.
 - `tcpp` memeriksa **pola lokal** plus satu lapis **lintas-berkas** (indeks
   fungsi: siapa yang membebaskan, siapa yang mengalokasi, siapa yang tahu
@@ -159,7 +177,7 @@ add_dependencies(app pemeriksa)
 
 ## 8. Kualitas: pembuktian, bukan klaim
 
-`./selftest.sh` (82 tes) menjaga delapan hal sekaligus:
+`./selftest.sh` (85 tes) menjaga delapan hal sekaligus:
 
 1. 19 canary rusak harus tertangkap di baris yang tepat.
 2. 41 canary aman **tidak boleh** salah tuduh (termasuk `operator new`,

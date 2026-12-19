@@ -237,6 +237,30 @@ Total: **± 4–5 minggu part-time**.
       **`--json`** (berkas/baris/kolom/aturan/severity/sebab/label/fix) untuk
       editor & CI. Semua tulis sendiri, tanpa pustaka luar — TSan/UBSan tidak
       dipakai sesuai keputusan projek. `./selftest.sh` = **82/82 lulus**.
+- [x] **Fase 10 selesai** (19 Desember 2026): **perbaikan dari issue #2–#8** +
+      **exclude**.
+      (a) `raw-c-array` hanya dinilai di badan fungsi tempat variabel
+      dideklarasikan (nama sama di fungsi lain tidak tertuduh — Issue #2);
+      (b) `use-after-move` dilacak per-objek & per-anggota
+      (`r.name` pindah tidak mempengaruhi `r.uri` — Issue #3/5B);
+      (c) `typedef`/`using` dan prototipe fungsi tidak lagi dituduh
+      `uninitialized-use` (Issue #6);
+      (d) variabel yang dideklarasikan ulang (shadowing) tidak memicu
+      `use-after-move` (Issue #3A);
+      (e) deklarasi variabel baru (`T x = ...`) menghentikan pencarian
+      referensi wadah (Issue #5C);
+      (f) `= delete` (fungsi anggota terhapus) tidak dibaca sebagai
+      ekspresi `delete` (Issue #1);
+      (g) variabel diisi lewat parameter non-const reference
+      (`f(s,i,cp,n)`) tidak dituduh (Issue #2);
+      (h) penjaga `if (d.mu)` diakui (Issue #3);
+      (i) variabel baru (`T x = ...`) di lambat tidak dituduh (Issue #5C);
+      (j) pola `append(buf, len)` dilepas (Issue #7);
+      (k) **pengcualian berkas/direktori** via `[[exclude]]` di `tcpp.toml`
+      dan `--exclude` di CLI (Issue #4);
+      (l) `build.sh` & `selftest.sh` otomatis pilih `clang++`/`g++`/`c++`
+      (Issue #1 build).
+      `./selftest.sh` = **85/85 lulus**.
 - [x] **Fase 8 selesai** (19 Desember 2026): perbaikan dari **issue #1** —
       uji pada proyek nyata (main.cpp 512 KB hasil generator + 9 berkas `.inc`
       tulisan tangan). Diperbaiki: (a) ekstensi `.inc/.hxx/.ipp/.inl/.tpp`

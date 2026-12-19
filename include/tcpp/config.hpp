@@ -27,6 +27,7 @@ struct Policy {
 struct Config {
     Policy policy;
     std::vector<BanRule> bans;
+    std::vector<std::string> exclude;      // path/folder yang tidak ingin dipindai
     std::vector<std::string> errors;       // galat saat membaca berkas aturan
     std::string source = "(bawaan)";       // dari mana config ini berasal
 };
