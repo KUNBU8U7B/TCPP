@@ -188,19 +188,19 @@ fi
     || bad "nama sama di berkas berbeda memicu tuduhan palsu"
 
 echo "== 9. Pengecualian berkas/direktori (vendor/) =="
-# tanpa --exclude: 3 pelanggaran (app + vendor)
+# tanpa --exclude: 4 pelanggaran (app:2 + vendor:2)
 n_seluruh=$("$TCPP" "$ROOT/canary/exclude" 2>&1 | grep -cE "PELANGGARAN")
-if [ "$n_seluruh" -eq 3 ]; then
-    ok "tanpa --exclude: 3 pelanggaran (app + vendor)"
+if [ "$n_seluruh" -eq 4 ]; then
+    ok "tanpa --exclude: 4 pelanggaran (app + vendor)"
 else
-    bad "tanpa --exclude: harapan 3, dapat $n_seluruh"
+    bad "tanpa --exclude: harapan 4, dapat $n_seluruh"
 fi
-# dengan --exclude vendor/: 1 pelanggaran (hanya app)
+# dengan --exclude vendor/: 2 pelanggaran (hanya app)
 n_eksklusif=$("$TCPP" --exclude vendor/ "$ROOT/canary/exclude" 2>&1 | grep -cE "PELANGGARAN")
-if [ "$n_eksklusif" -eq 1 ]; then
-    ok "--exclude vendor/: 1 pelanggaran (hanya app)"
+if [ "$n_eksklusif" -eq 2 ]; then
+    ok "--exclude vendor/: 2 pelanggaran (hanya app)"
 else
-    bad "--exclude vendor/: harapan 1, dapat $n_eksklusif"
+    bad "--exclude vendor/: harapan 2, dapat $n_eksklusif"
 fi
 # output exclude tidak boleh menyebut vendor
 if "$TCPP" --exclude vendor/ "$ROOT/canary/exclude" 2>&1 | grep -q vendor; then

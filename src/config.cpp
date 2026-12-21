@@ -104,6 +104,21 @@ Config default_config() {
     c.bans.push_back(detektor("use-after-move", "objek dipakai setelah dipindah",
                               "setelah std::move, objek sumber tidak dapat diandalkan — jangan dibaca"));
 
+    // Fase 7: deteksi memori statis (tanpa ASan). Detektor ini menangkap pola
+    // penggunaan memori yang berisiko tanpa perlu menjalankan program.
+    c.bans.push_back(detektor("use-after-free", "pakai memori setelah dibebaskan",
+                              "jangan pakai pointer setelah delete/free; pakai smart pointer"));
+    c.bans.push_back(detektor("double-free", "memori dibebaskan dua kali",
+                              "pastikan setiap alokasi dibebaskan tepat sekali"));
+    c.bans.push_back(detektor("stack-address-escape", "alamat variabel lokal keluar dari lingkupnya",
+                              "jangan kembalikan &variabel_lokal atau simpan ke heap"));
+    c.bans.push_back(detektor("buffer-overflow-static", "indeks melebihi ukuran array yang diketahui",
+                              "pakai indeks dalam batas, atau std::vector/std::array"));
+    c.bans.push_back(detektor("invalid-free", "free/delete pointer yang bukan alokasi heap",
+                              "hanya free/delete hasil malloc/new"));
+    c.bans.push_back(detektor("memory-leak-func", "memori dialokasi tetapi tidak pernah dibebaskan dalam fungsi",
+                              "pastikan setiap new/malloc punya delete/free yang sesuai"));
+
     return c;
 }
 

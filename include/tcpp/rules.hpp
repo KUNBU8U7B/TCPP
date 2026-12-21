@@ -75,6 +75,17 @@ struct Violation {
     std::string label;              // penjelasan SPESIFIK di tanda ^ (dari detektor)
 };
 
+// Informasi alokasi satu variabel pointer: di mana dialokasi, ukuran, dan status
+struct AlokasiInfo {
+    std::string variabel;           // nama variabel pointer
+    std::size_t baris_dialokasi = 0;
+    std::size_t ukuran = 0;         // 0 = tidak diketahui
+    std::string jenis;              // "new", "new[]", "malloc", "calloc", "realloc", "stack-addr"
+    bool dibebaskan = false;
+    std::size_t baris_dibebaskan = 0;
+};
+
+// FileScan diperluas dengan pelacakan memori untuk deteksi use-after-free, double-free, dll.
 struct FileScan {
     std::string file;                 // berkas yang dipindai
     std::vector<Violation> violations;
@@ -84,6 +95,7 @@ struct FileScan {
     std::size_t unsafe_lines = 0;
     std::size_t suppressed = 0;     // ditangguhkan & masih berlaku
     std::size_t debt = 0;           // penangguhan kedaluwarsa (utang keamanan)
+    std::vector<AlokasiInfo> alokasi;   // semua alokasi yang ditemukan dalam berkas ini
 };
 
 FileScan scan_file(const std::string& path, const std::string& source, const Config& cfg,

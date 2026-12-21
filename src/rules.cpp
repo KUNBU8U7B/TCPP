@@ -1375,6 +1375,325 @@ Temuan periksa_ukuran_salin(const std::vector<Token>& t) {
     return masalah;
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// Detektor Fase 7: keamanan memori statis (tanpa ASan)
+// ══════════════════════════════════════════════════════════════════════════
+
+// alokasi satu variabel: T* p = new T;  atau  void* p = malloc(n);
+struct AlokasiTitik {
+    std::string variabel;
+    std::size_t baris = 0;
+    std::size_t col = 0;
+    std::string jenis;   // "new", "new[]", "malloc", "calloc", "realloc", "stack-addr"
+    std::size_t ukuran = 0;
+};
+
+// deteksi deklarasi alokasi: T* p = new T;  int* p = malloc(n);
+// Hanya tangkap pola yang benar-benar alokasi heap: [tipe] * nama = new/malloc(...)
+// Bukan operator delete atau referensi.
+std::vector<AlokasiTitik> kumpulkan_alokasi(const std::vector<Token>& t) {
+    std::vector<AlokasiTitik> out;
+    for (std::size_t i = 0; i + 4 < t.size(); ++i) {
+        if (t[i].kind != TokKind::Ident) continue;           // tipe (int, void, char, dll.)
+        if (!is_punct(t[i + 1], "*")) continue;              // pointer
+        if (t[i + 2].kind != TokKind::Ident) continue;       // nama variabel
+        if (!is_punct(t[i + 3], "=")) continue;              // assignment
+
+        // cari kata kunci alokasi di sisi kanan '='
+        std::size_t j = i + 4;
+        while (j < t.size() && is_punct(t[j], " ")) ++j;
+        if (j >= t.size()) continue;
+
+        std::string jenis;
+        if (t[j].kind == TokKind::Ident && t[j].text == "new") {
+            jenis = "new";
+            if (j + 1 < t.size() && is_punct(t[j + 1], "[")) jenis = "new[]";
+        } else if (t[j].kind == TokKind::Ident &&
+                   (t[j].text == "malloc" || t[j].text == "calloc" ||
+                    t[j].text == "realloc")) {
+            jenis = t[j].text;
+        } else {
+            continue;  // bukan alokasi heap
+        }
+
+        out.push_back({t[i + 2].text, t[i + 2].line, t[i + 2].col, jenis, 0});
+    }
+    return out;
+}
+
+// deteksi pembebasan: delete p;  free(p);  delete[] p;
+// Hanya tangkap delete/free pada variabel pointer, bukan operator delete
+// atau destructor = delete.
+struct BebasTitik {
+    std::size_t baris = 0;
+    std::size_t col = 0;
+    std::string variabel;
+};
+std::vector<BebasTitik> kumpulkan_bebaskan(const std::vector<Token>& t) {
+    std::vector<BebasTitik> out;
+    for (std::size_t i = 0; i + 2 < t.size(); ++i) {
+        if (t[i].kind != TokKind::Ident) continue;
+        if (t[i].text != "delete" && t[i].text != "free") continue;
+
+        // Lewati "operator delete" (overload bawaan C++, bukan pengosongan memori manual)
+        if (i > 0 && t[i - 1].kind == TokKind::Ident && t[i - 1].text == "operator") continue;
+
+        // Lewati "= delete" (fungsi anggota terhapus, bukan ekspresi delete)
+        if (i > 0 && is_punct(t[i - 1], "=")) continue;
+
+        if (!is_punct(t[i + 1], "(") && !is_punct(t[i + 1], "[")) continue;
+
+        std::size_t arg = i + 1;
+        if (is_punct(t[arg], "(") || is_punct(t[arg], "[")) ++arg;
+        while (arg < t.size() && (t[arg].kind == TokKind::Punct && t[arg].text == " ")) ++arg;
+        if (arg >= t.size() || t[arg].kind != TokKind::Ident) continue;
+        if (t[arg].line != t[i].line) continue;
+        out.push_back({t[arg].line, t[arg].col, t[arg].text});
+    }
+    return out;
+}
+
+// deteksi dereferensi: *p, p->x, p[i]
+// mengembalikan (baris, kolom, nama_variabel)
+struct DerefTitik {
+    std::size_t baris = 0;
+    std::size_t col = 0;
+    std::string variabel;
+};
+std::vector<DerefTitik> kumpulkan_dereferensi(const std::vector<Token>& t) {
+    std::vector<DerefTitik> out;
+    for (std::size_t i = 0; i + 1 < t.size(); ++i) {
+        if (is_punct(t[i], "*") && i + 1 < t.size() && t[i + 1].kind == TokKind::Ident) {
+            out.push_back({t[i + 1].line, t[i + 1].col, t[i + 1].text});
+            continue;
+        }
+        if (t[i].kind == TokKind::Ident && i + 1 < t.size() && is_punct(t[i + 1], "->")) {
+            out.push_back({t[i].line, t[i].col, t[i].text});
+            continue;
+        }
+        if (t[i].kind == TokKind::Ident && i + 1 < t.size() && is_punct(t[i + 1], "[")) {
+            out.push_back({t[i].line, t[i].col, t[i].text});
+            continue;
+        }
+    }
+    return out;
+}
+
+// deteksi return &variabel_lokal atau simpan ke heap: return &x;  heap_ptr = &x;
+// Hanya tangkap pola yang jelas, bukan setiap & dalam ekspresi seperti c.bans.back().
+struct EscapeTitik {
+    std::size_t baris = 0;
+    std::size_t col = 0;
+    std::string variabel;
+};
+// Cek apakah nama variabel adalah parameter fungsi dalam return &x;
+// jika iya, aman (mengembalikan alamat parameter yang milik pemanggil).
+bool is_param_name(const std::vector<Token>& t, std::size_t ret_idx, const std::string& name) {
+    for (std::size_t i = ret_idx; i-- > 0;) {
+        if (is_punct(t[i], "(")) {
+            // Cari nama dalam parameter list antara ( dan )
+            for (std::size_t j = i + 1; j < ret_idx; ++j) {
+                if (t[j].kind == TokKind::Ident && t[j].text == name) return true;
+                if (is_punct(t[j], ")")) break;
+            }
+            // Jika tidak ditemukan di parameter list ini, lanjutkan scanning
+            // mundur untuk mencari ( yang lebih awal (kasus nested parens)
+        }
+    }
+    return false;
+}
+
+std::vector<EscapeTitik> kumpulkan_stack_escape(const std::vector<Token>& t) {
+    std::vector<EscapeTitik> out;
+    for (std::size_t i = 0; i + 3 < t.size(); ++i) {
+        // return &variabel;
+        if (t[i].kind == TokKind::Ident && t[i].text == "return" &&
+            i + 2 < t.size() && is_punct(t[i + 1], "&") &&
+            t[i + 2].kind == TokKind::Ident &&
+            i + 3 < t.size() && is_punct(t[i + 3], ";")) {
+            if (is_param_name(t, i, t[i + 2].text)) continue;
+            out.push_back({t[i + 2].line, t[i + 2].col, t[i + 2].text});
+            continue;
+        }
+        // variabel = &variabel_lokal;
+        if (t[i].kind == TokKind::Ident && i + 2 < t.size() && is_punct(t[i + 1], "=") &&
+            i + 3 < t.size() && is_punct(t[i + 2], "&") &&
+            t[i + 3].kind == TokKind::Ident &&
+            i + 4 < t.size() && is_punct(t[i + 4], ";")) {
+            if (is_param_name(t, i, t[i + 3].text)) continue;
+            // Pastikan setelah variabel target ada ; , ) atau } (bukan . atau :: atau ()
+            if (i + 5 < t.size() &&
+                (is_punct(t[i + 5], ".") || is_punct(t[i + 5], ":") ||
+                 is_punct(t[i + 5], "("))) {
+                continue;
+            }
+            out.push_back({t[i + 3].line, t[i + 3].col, t[i + 3].text});
+        }
+    }
+    return out;
+}
+
+// ── detektor: use-after-free ──────────────────────────────────────────────
+// pakai pointer setelah delete/free
+Temuan periksa_use_after_free(const std::vector<Token>& t) {
+    Temuan masalah;
+    auto alokasi = kumpulkan_alokasi(t);
+    auto bebas = kumpulkan_bebaskan(t);
+    auto deref = kumpulkan_dereferensi(t);
+
+    for (const auto& d : deref) {
+        const std::string& v = d.variabel;
+        for (const auto& a : alokasi) {
+            if (a.variabel != v) continue;
+            for (const auto& f : bebas) {
+                if (f.variabel != v) continue;
+                if (f.baris < d.baris && a.baris < f.baris) {
+                    masalah.push_back(Bahaya{d.baris, d.col,
+                                       "variabel '" + v + "' dialokasi di baris " +
+                                       std::to_string(a.baris) +
+                                       ", dibebaskan di baris " +
+                                       std::to_string(f.baris) +
+                                       ", tetapi dipakai lagi di baris " +
+                                       std::to_string(d.baris)});
+                    break;
+                }
+            }
+        }
+    }
+    return masalah;
+}
+
+// ── detektor: double-free ─────────────────────────────────────────────────
+// delete p; delete p;
+Temuan periksa_double_free(const std::vector<Token>& t) {
+    Temuan masalah;
+    auto bebas = kumpulkan_bebaskan(t);
+    for (std::size_t i = 0; i < bebas.size(); ++i) {
+        for (std::size_t j = i + 1; j < bebas.size(); ++j) {
+            if (bebas[i].variabel == bebas[j].variabel) {
+                masalah.push_back(Bahaya{bebas[j].baris, bebas[j].col,
+                                   "memori variabel '" + bebas[j].variabel +
+                                       "' dibebaskan di baris " +
+                                       std::to_string(bebas[i].baris) +
+                                       " dan lagi di baris " +
+                                       std::to_string(bebas[j].baris)});
+                break;
+            }
+        }
+    }
+    return masalah;
+}
+
+// ── detektor: stack-address-escape ────────────────────────────────────────
+// return &x;  heap_ptr = &x;
+Temuan periksa_stack_escape(const std::vector<Token>& t) {
+    Temuan masalah;
+    auto escape = kumpulkan_stack_escape(t);
+    for (const auto& e : escape) {
+        masalah.push_back(Bahaya{e.baris, e.col,
+                           "alamat variabel lokal '" + e.variabel +
+                               "' dikembalikan atau disimpan — variabel lenyap setelah fungsi selesai"});
+    }
+    return masalah;
+}
+
+// ── detektor: buffer-overflow-static ──────────────────────────────────────
+// a[10] = 1;  di mana array hanya ukuran 3
+Temuan periksa_overflow_statis(const std::vector<Token>& t) {
+    Temuan masalah;
+    for (std::size_t i = 0; i + 2 < t.size(); ++i) {
+        if (t[i].kind != TokKind::Ident) continue;
+        if (!is_punct(t[i + 1], "[")) continue;
+        // Hanya tangkap deklarasi array C murni: T nama[N]
+        // JANGAN tangkap: std::vector<T> nama{N}, std::array<T, N>, T nama{N}
+        std::size_t nama_idx = i;
+        while (nama_idx > 0 && t[nama_idx - 1].kind == TokKind::Ident) --nama_idx;
+        if (nama_idx == i || !is_type_keyword(t[nama_idx].text)) continue;
+        // Pastikan tipe tidak diikuti oleh < (template seperti std::vector<int>)
+        if (nama_idx + 1 < t.size() && is_punct(t[nama_idx + 1], "<")) continue;
+        // Pastikan variabel tidak dideklarasikan sebagai std::vector<...>
+        bool is_vector = false;
+        for (std::size_t k = 0; k + 2 < t.size(); ++k) {
+            if (t[k].kind == TokKind::Ident && t[k].text == "std" &&
+                k + 1 < t.size() && is_punct(t[k + 1], "::") &&
+                k + 2 < t.size() && t[k + 2].kind == TokKind::Ident &&
+                t[k + 2].text == "vector") {
+                std::size_t m = k + 3;
+                while (m < t.size() && t[m].kind != TokKind::Ident) ++m;
+                if (m < t.size() && t[m].kind == TokKind::Ident && t[m].text == t[i].text) {
+                    is_vector = true;
+                    break;
+                }
+            }
+        }
+        if (is_vector) continue;
+        std::string nama_var = t[i].text;
+        std::size_t ukuran = 0;
+        if (i + 2 < t.size() && t[i + 1].kind == TokKind::Punct && t[i + 1].text == "[" &&
+            i + 3 < t.size() && t[i + 2].kind == TokKind::Number &&
+            i + 4 < t.size() && is_punct(t[i + 3], "]")) {
+            ukuran = angka_dari(t[i + 2].text);
+        }
+        if (ukuran == 0) continue;
+
+        for (std::size_t j = i + 1; j < t.size(); ++j) {
+            if (t[j].kind != TokKind::Ident || t[j].text != nama_var) continue;
+            if (j + 1 < t.size() && is_punct(t[j + 1], "[") &&
+                j + 2 < t.size() && t[j + 2].kind == TokKind::Number) {
+                std::size_t idx = angka_dari(t[j + 2].text);
+                if (idx >= ukuran) {
+                    masalah.push_back(Bahaya{t[j].line, t[j].col,
+                                       "indeks " + t[j + 2].text + " melewati ukuran array '" +
+                                           nama_var + "' (" + std::to_string(ukuran) + ")"});
+                }
+            }
+        }
+    }
+    return masalah;
+}
+
+// ── detektor: invalid-free ────────────────────────────────────────────────
+// free(&x);  delete &x;
+Temuan periksa_invalid_free(const std::vector<Token>& t) {
+    Temuan masalah;
+    for (std::size_t i = 0; i + 2 < t.size(); ++i) {
+        if (t[i].kind != TokKind::Ident) continue;
+        if (t[i].text != "free" && t[i].text != "delete") continue;
+        if (!is_punct(t[i + 1], "(")) continue;
+        std::size_t arg = i + 2;
+        if (arg < t.size() && is_punct(t[arg], "&")) ++arg;  // lewati & jika ada
+        if (arg >= t.size() || t[arg].kind != TokKind::Ident) continue;
+        if (arg + 1 < t.size() && is_punct(t[arg + 1], ")") && arg > 0 &&
+            is_punct(t[arg - 1], "&")) {
+            masalah.push_back(Bahaya{t[arg].line, t[arg].col,
+                               "free/delete alamat variabel lokal '" + t[arg].text +
+                                   "' — hanya free/delete hasil malloc/new"});
+        }
+    }
+    return masalah;
+}
+
+// ── detektor: memory-leak-func ────────────────────────────────────────────
+// new/malloc dalam fungsi tanpa delete/free yang sesuai
+Temuan periksa_memori_bocor(const std::vector<Token>& t) {
+    Temuan masalah;
+    auto alokasi = kumpulkan_alokasi(t);
+    auto bebas = kumpulkan_bebaskan(t);
+
+    for (const auto& a : alokasi) {
+        bool dibebaskan = false;
+        for (const auto& f : bebas) {
+            if (f.variabel == a.variabel) { dibebaskan = true; break; }
+        }
+        if (!dibebaskan) {
+            masalah.push_back(Bahaya{a.baris, a.col,
+                               "memori variabel '" + a.variabel +
+                                   "' dialokasi (" + a.jenis + ") tetapi tidak pernah dibebaskan"});
+        }
+    }
+    return masalah;
+}
+
 }  // namespace
 
 bool line_in_zone(std::size_t line, const std::vector<Zone>& zones) {
@@ -1559,6 +1878,12 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
         {"copy-size", periksa_ukuran_salin(toks)},
         {"container-resize", periksa_wadah_geser(toks)},
         {"use-after-move", periksa_setelah_pindah(toks)},
+        {"use-after-free", periksa_use_after_free(toks)},
+        {"double-free", periksa_double_free(toks)},
+        {"stack-address-escape", periksa_stack_escape(toks)},
+        {"buffer-overflow-static", periksa_overflow_statis(toks)},
+        {"invalid-free", periksa_invalid_free(toks)},
+        {"memory-leak-func", periksa_memori_bocor(toks)},
     };
 
     for (const Pola& p : pola) {

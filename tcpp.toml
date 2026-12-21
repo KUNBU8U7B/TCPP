@@ -115,3 +115,52 @@ severity = error
 message = objek dipakai setelah dipindah
 suggest = setelah std::move, objek sumber tidak dapat diandalkan — jangan dibaca
 allow_inside = unsafe-zone
+
+# ── Fase 7: deteksi memori statis (tanpa ASan) ────────────────────────────
+[[ban]]
+id = use-after-free
+kind = pattern
+severity = error
+message = pakai memori setelah dibebaskan
+suggest = jangan pakai pointer setelah delete/free; pakai smart pointer
+allow_inside = unsafe-zone
+
+[[ban]]
+id = double-free
+kind = pattern
+severity = error
+message = memori dibebaskan dua kali
+suggest = pastikan setiap alokasi dibebaskan tepat sekali
+allow_inside = unsafe-zone
+
+[[ban]]
+id = stack-address-escape
+kind = pattern
+severity = error
+message = alamat variabel lokal keluar dari lingkupnya
+suggest = jangan kembalikan &variabel_lokal atau simpan ke heap
+allow_inside = unsafe-zone
+
+[[ban]]
+id = buffer-overflow-static
+kind = pattern
+severity = error
+message = indeks melebihi ukuran array yang diketahui
+suggest = pakai indeks dalam batas, atau std::vector/std::array
+allow_inside = unsafe-zone
+
+[[ban]]
+id = invalid-free
+kind = pattern
+severity = error
+message = free/delete pointer yang bukan alokasi heap
+suggest = hanya free/delete hasil malloc/new
+allow_inside = unsafe-zone
+
+[[ban]]
+id = memory-leak-func
+kind = pattern
+severity = error
+message = memori dialokasi tetapi tidak pernah dibebaskan dalam fungsi
+suggest = pastikan setiap new/malloc punya delete/free yang sesuai
+allow_inside = unsafe-zone

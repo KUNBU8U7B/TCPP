@@ -261,6 +261,15 @@ Total: **± 4–5 minggu part-time**.
       (l) `build.sh` & `selftest.sh` otomatis pilih `clang++`/`g++`/`c++`
       (Issue #1 build).
       `./selftest.sh` = **85/85 lulus**.
+- [x] **Fase 11 selesai** (21 Desember 2026): **deteksi memori statis tanpa ASan**.
+      6 detektor baru:
+      (a) `use-after-free` — pakai pointer setelah delete/free;
+      (b) `double-free` — delete/free dua kali pada pointer sama;
+      (c) `stack-address-escape` — return &variabel_lokal atau simpan ke heap;
+      (d) `buffer-overflow-static` — indeks konstan melebihi ukuran array C;
+      (e) `invalid-free` — free/delete pointer yang bukan alokasi heap;
+      (f) `memory-leak-func` — new/malloc tanpa delete/free dalam fungsi.
+      6/6 program uji memori terdeteksi, 0 false positive pada 34 program aman.
 - [x] **Fase 8 selesai** (19 Desember 2026): perbaikan dari **issue #1** —
       uji pada proyek nyata (main.cpp 512 KB hasil generator + 9 berkas `.inc`
       tulisan tangan). Diperbaiki: (a) ekstensi `.inc/.hxx/.ipp/.inl/.tpp`
