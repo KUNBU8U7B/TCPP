@@ -853,6 +853,24 @@ Temuan periksa_return_lokal(const std::vector<Token>& t) {
     return masalah;
 }
 
+// Cek apakah t[i] (tipe bawaan) adalah bagian dari deklarasi typedef/using dalam
+// pernyataan yang sama, mis. "typedef unsigned int uint32_t;" atau "using X = int;".
+// Jika ya, nama setelahnya adalah nama TIPE, bukan variabel yang butuh inisialisasi
+// (Issue #6: false positive pada typedef/prototipe).
+bool bagian_dari_typedef_atau_using(const std::vector<Token>& t, std::size_t i) {
+    std::size_t mulai = 0;
+    for (std::size_t p = i; p-- > 0;) {
+        if (is_punct(t[p], ";")) { mulai = p + 1; break; }
+    }
+    for (std::size_t p = i; p-- > mulai;) {
+        if (t[p].kind == TokKind::Ident &&
+            (t[p].text == "typedef" || t[p].text == "using")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ── 6) variabel bawaan dipakai sebelum diisi ───────────────────────────────
 Temuan periksa_uninit(const std::vector<Token>& t, const ProjectIndex* indeks) {
     Temuan masalah;
@@ -880,12 +898,9 @@ Temuan periksa_uninit(const std::vector<Token>& t, const ProjectIndex* indeks) {
         if (t[i + 1].kind != TokKind::Ident) continue;
         if (!is_punct(t[i + 2], ";")) continue;  // tanpa nilai awal
         if (di_tipe[i]) continue;                // anggota struct/class
-        // "typedef uint16_t stbi__uint16;" / "using X = ..." → nama TIPE, bukan
+        // "typedef unsigned int uint32_t;" / "using X = int;" → nama TIPE, bukan
         // variabel yang perlu diisi (Issue #6).
-        if (i >= 1 && t[i - 1].kind == TokKind::Ident &&
-            (t[i - 1].text == "typedef" || t[i - 1].text == "using")) {
-            continue;
-        }
+        if (bagian_dari_typedef_atau_using(t, i)) continue;
         dek.push_back({t[i + 1].text, i + 1});
     }
 

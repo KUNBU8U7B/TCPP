@@ -168,6 +168,32 @@ Path yang mengandung pola tersebut akan dilewati sepenuhnya.
   dan lingkup fungsi diprioritaskan).
 - Indeks antar-fungsi bekerja berdasarkan **nama**; dua fungsi bernama sama
   dengan perilaku berbeda bisa membingungkan (definisi lokal menang).
+
+## 7b. Batas "cocok berdasarkan nama"
+
+Beberapa aturan `tcpp` menggunakan **cocok berdasarkan nama** (name-based
+matching): mencari kata kunci atau nama pola dalam aliran token, bukan
+menganalisis tipe secara penuh (karena `tcpp` bukan compiler dan tidak
+memiliki tabel simbol). Ini berimplikasi:
+
+- Nama variabel, fungsi, atau parameter yang sama dengan kata terlarang bisa
+  ditangkap meski sebenarnya aman. Contoh: variabel bernama `delete` atau
+  fungsi bernama `strcpy` dapat ditangkap oleh `raw-new-delete` atau
+  `dangerous-c-functions`.
+- Alias / `typedef` / `using` yang menyamarkan tipe sebenarnya mungkin tidak
+  dikenali sebagai pola yang sama.
+- Karena mencocokkan nama bukan tipe, beberapa kasus kebalikan (false positive)
+  dan kebalikannya (false negative) masih mungkin terjadi.
+
+Solusi praktis kalau tertangkap salah:
+- Tandai eksplisit sebagai zona unsafe:
+  `TCPP_UNSAFE_BEGIN("alasan") … TCPP_UNSAFE_END`, atau atribut
+  `[[tcpp::unsafe("alasan")]]`.
+- Gunakan penangguhan bertenggat: `// tcpp:suppress(id, reason="…", until="…")`.
+- Ganti nama variabel/fungsi agar tidak mengandung kata terlarang.
+- Atur severity ke `warn` (bukan `gate`) di `tcpp.toml` untuk pola yang
+  masih perlu dievaluasi.
+
 - Data race antar-thread, overflow bertanda, dan UB halus butuh sanitizer
   (di luar lingkup, sesuai keputusan projek).
 - Aturan "periksa dulu" bisa keliru melepaskan bug yang bentuknya tak terduga;
