@@ -26,7 +26,7 @@ allow_inside = unsafe-zone
 
 [[ban]]
 id = reinterpret-cast
-match = reinterpret_cast
+kind = pattern
 severity = error
 message = pemaksaan ubah tipe berisiko menghasilkan perilaku tak terdefinisi
 suggest = gunakan static_cast atau struktur data yang aman; kalau memang wajib, tandai eksplisit sebagai zona unsafe

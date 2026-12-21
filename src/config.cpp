@@ -55,12 +55,6 @@ Config default_config() {
         "pertimbangkan versi berbatas (mis. snprintf) atau kelas string/container "
         "dari pustaka standar"));
 
-    c.bans.push_back(make_rule(
-        "reinterpret-cast", {"reinterpret_cast"},
-        "pemaksaan ubah tipe berisiko menghasilkan perilaku tak terdefinisi",
-        "gunakan static_cast atau struktur data yang aman; kalau memang wajib, "
-        "tandai eksplisit sebagai zona unsafe"));
-
     // Fase 2: R2, R5, R6 — Fase 3: diubah menjadi "periksa dulu" (larang pola
     // pemakaian berbahaya, bukan alatnya). Ketiganya kini murni detektor:
     // kata malloc/free/union sendiri tidak lagi otomatis dituduh.

@@ -1243,6 +1243,28 @@ Temuan periksa_wadah_geser(const std::vector<Token>& t) {
                 if (k >= 1 && (is_punct(t[k - 1], ".") || is_punct(t[k - 1], "->"))) {
                     continue;  // b.first — anggota, bukan variabel 'first'
                 }
+                // Jika referensi ditugaskan ulang, ia tidak lagi merujuk ke elemen wadah
+                if (k + 1 < t.size() && is_punct(t[k + 1], "=")) {
+                    continue;
+                }
+                // Hanya laporkan jika referensi BENAR-BENAR dipakai setelah penggeser
+                bool benar_digunakan = false;
+                if (k + 1 < t.size() && is_punct(t[k + 1], "[")) {
+                    benar_digunakan = true;  // ref[index]
+                } else if (k + 1 < t.size() && is_punct(t[k + 1], "->")) {
+                    benar_digunakan = true;  // ref->member
+                } else if (k + 1 < t.size() && is_punct(t[k + 1], "*")) {
+                    benar_digunakan = true;  // *ref
+                } else if (k > 0 && is_punct(t[k - 1], "*")) {
+                    benar_digunakan = true;  // *ref (pointer dengan * di depan)
+                } else if (k > 0 && is_punct(t[k - 1], "&")) {
+                    benar_digunakan = true;  // &ref (ambil alamat referensi)
+                } else if (k > 0 && t[k - 1].kind == TokKind::Ident && t[k - 1].text == "return") {
+                    benar_digunakan = true;  // return ref (mengembalikan referensi)
+                } else if (k > 0 && t[k - 1].text == "return") {
+                    benar_digunakan = true;  // return ref (jika return bukan token Ident)
+                }
+                if (!benar_digunakan) continue;
                 masalah.push_back({t[k].line, t[k].col,
                                    "referensi '" + ik.ref + "' ke elemen '" + ik.wadah +
                                        "' bisa menggantung setelah '" + metode + "()' di baris " +
@@ -1391,6 +1413,7 @@ struct AlokasiTitik {
 // deteksi deklarasi alokasi: T* p = new T;  int* p = malloc(n);
 // Hanya tangkap pola yang benar-benar alokasi heap: [tipe] * nama = new/malloc(...)
 // Bukan operator delete atau referensi.
+// Lewati "static T* nama = new T();" (singleton masa-hidup-proses, aman).
 std::vector<AlokasiTitik> kumpulkan_alokasi(const std::vector<Token>& t) {
     std::vector<AlokasiTitik> out;
     for (std::size_t i = 0; i + 4 < t.size(); ++i) {
@@ -1398,6 +1421,9 @@ std::vector<AlokasiTitik> kumpulkan_alokasi(const std::vector<Token>& t) {
         if (!is_punct(t[i + 1], "*")) continue;              // pointer
         if (t[i + 2].kind != TokKind::Ident) continue;       // nama variabel
         if (!is_punct(t[i + 3], "=")) continue;              // assignment
+
+        // Lewati "static T* nama = new T();" (singleton, aman)
+        if (i > 0 && t[i - 1].kind == TokKind::Ident && t[i - 1].text == "static") continue;
 
         // cari kata kunci alokasi di sisi kanan '='
         std::size_t j = i + 4;
@@ -1694,6 +1720,75 @@ Temuan periksa_memori_bocor(const std::vector<Token>& t) {
     return masalah;
 }
 
+// ── detektor: reinterpret-cast ────────────────────────────────────────────
+// Tangkap reinterpret_cast berbahaya, TAPI lewati:
+//   - reinterpret_cast<char*>(ptr) / reinterpret_cast<const char*>(ptr)   (inspect bytes)
+//   - reinterpret_cast<T*>(char_ptr) / reinterpret_cast<const T*>(char_ptr)  (byte access)
+//   - reinterpret_cast<uint8_t*>(char_ptr) / sebaliknya  (byte access)
+// Ini pola yang AMAN dan umum untuk akses byte-wise.
+bool is_tipe_karakter(const std::string& nama) {
+    return nama == "char" || nama == "signed char" || nama == "unsigned char" ||
+           nama == "uint8_t" || nama == "int8_t" || nama == "uint8_t*" ||
+           nama == "int8_t*" || nama == "const uint8_t*" || nama == "const int8_t*";
+}
+
+bool is_tipe_karakter_dengan_bintang(const std::string& nama) {
+    return nama == "char*" || nama == "signed char*" || nama == "unsigned char*" ||
+           nama == "const char*" || nama == "const signed char*" ||
+           nama == "const unsigned char*" || nama == "uint8_t*" ||
+           nama == "int8_t*" || nama == "const uint8_t*" || nama == "const int8_t*";
+}
+
+Temuan periksa_reinterpret_cast(const std::vector<Token>& t) {
+    Temuan masalah;
+    for (std::size_t i = 0; i + 4 < t.size(); ++i) {
+        if (t[i].kind != TokKind::Ident || t[i].text != "reinterpret_cast") continue;
+        if (!is_punct(t[i + 1], "<")) continue;
+
+        // Cari tipe tujuan di antara < dan >
+        std::size_t j = i + 2;
+        std::string tipe_tujuan;
+        while (j < t.size() && !is_punct(t[j], ">")) {
+            if (t[j].kind == TokKind::Ident || t[j].kind == TokKind::Punct) {
+                tipe_tujuan += t[j].text;
+            }
+            ++j;
+        }
+        if (j >= t.size() || !is_punct(t[j], ">")) continue;  // tidak valid
+
+        // Cari argumen dalam ( )
+        std::size_t k = j + 1;
+        if (k >= t.size() || !is_punct(t[k], "(")) continue;
+        ++k;
+        while (k < t.size() && (t[k].kind == TokKind::Punct && t[k].text == " ")) ++k;
+
+        std::string arg_tipe;
+        int kurung = 1;
+        while (k < t.size() && kurung > 0) {
+            if (is_punct(t[k], "(")) ++kurung;
+            else if (is_punct(t[k], ")")) --kurung;
+            if (kurung > 0) {
+                if (t[k].kind == TokKind::Ident || is_punct(t[k], "*") ||
+                    is_punct(t[k], "&")) {
+                    arg_tipe += t[k].text;
+                }
+            }
+            ++k;
+        }
+
+        // Lewati cast dari/ke tipe karakter (aman untuk byte access)
+        if (is_tipe_karakter(tipe_tujuan) || is_tipe_karakter(arg_tipe)) continue;
+        if (is_tipe_karakter_dengan_bintang(tipe_tujuan) ||
+            is_tipe_karakter_dengan_bintang(arg_tipe)) continue;
+
+        masalah.push_back(Bahaya{t[i].line, t[i].col,
+                           "reinterpret_cast dari '" + arg_tipe +
+                               "' ke '" + tipe_tujuan +
+                               "' — pemaksaan tipe berisiko, gunakan zona unsafe jika memang sengaja"});
+    }
+    return masalah;
+}
+
 }  // namespace
 
 bool line_in_zone(std::size_t line, const std::vector<Zone>& zones) {
@@ -1884,6 +1979,7 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
         {"buffer-overflow-static", periksa_overflow_statis(toks)},
         {"invalid-free", periksa_invalid_free(toks)},
         {"memory-leak-func", periksa_memori_bocor(toks)},
+        {"reinterpret-cast", periksa_reinterpret_cast(toks)},
     };
 
     for (const Pola& p : pola) {
