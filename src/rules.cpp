@@ -2,6 +2,7 @@
 #include "tcpp/rules.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <string>
@@ -970,10 +971,16 @@ Temuan periksa_null(const std::vector<Token>& t) {
         if (t[i].kind != TokKind::Ident) continue;
         if (!(is_punct(t[i + 1], "*") || is_punct(t[i + 1], "&"))) continue;
         if (t[i + 2].kind != TokKind::Ident || !is_punct(t[i + 3], "=")) continue;
-        if (t[i + 4].kind != TokKind::Ident) continue;
-        if (t[i + 4].text == "nullptr" || t[i + 4].text == "NULL") {
-            vars.push_back({t[i + 2].text, i + 2});
+        // nilai awal null: nullptr, NULL, atau 0 (literal angka nol)
+        bool is_null = false;
+        if (t[i + 4].kind == TokKind::Ident &&
+            (t[i + 4].text == "nullptr" || t[i + 4].text == "NULL")) {
+            is_null = true;
+        } else if (t[i + 4].kind == TokKind::Number && t[i + 4].text == "0") {
+            is_null = true;  // int* p = 0; → pointer null
         }
+        if (!is_null) continue;
+        vars.push_back({t[i + 2].text, i + 2});
     }
 
     for (const Var& v : vars) {
@@ -1287,6 +1294,108 @@ Temuan periksa_wadah_geser(const std::vector<Token>& t) {
                 break;  // satu pemakaian → satu laporan
             }
             break;  // satu penggeser → satu laporan
+        }
+    }
+    return masalah;
+}
+
+// ── 10a) iterator invalidation ──
+// auto it = v.begin(); v.push_back(x); *it;  → iterator tidak valid (dangling)
+// int* p = &v[0];  v.push_back(x);  p[0];    → pointer ke elemen tidak valid
+Temuan periksa_iterator_invalid(const std::vector<Token>& t) {
+    Temuan masalah;
+    struct IterInfo {
+        std::string iter;     // nama iterator/pointer
+        std::string wadah;    // nama wadah
+        std::size_t idx;      // posisi pembuatan iterator
+    };
+    std::vector<IterInfo> iters;
+
+    for (std::size_t i = 0; i + 7 < t.size(); ++i) {
+        // Pola 1: auto it = v.begin() / end() / cbegin() / cend() / rbegin() / rend()
+        if (t[i].kind == TokKind::Ident && t[i].text == "auto" &&
+            t[i + 1].kind == TokKind::Ident &&
+            is_punct(t[i + 2], "=") &&
+            t[i + 3].kind == TokKind::Ident &&
+            is_punct(t[i + 4], ".")) {
+            const std::string wadah = t[i + 3].text;
+            const std::string metode =
+                (i + 5 < t.size() && t[i + 5].kind == TokKind::Ident) ? t[i + 5].text : "";
+            const bool is_begin_end =
+                metode == "begin" || metode == "end" || metode == "cbegin" ||
+                metode == "cend" || metode == "rbegin" || metode == "rend" ||
+                metode == "crbegin" || metode == "crend";
+            if (is_begin_end && i + 6 < t.size() && is_punct(t[i + 6], "(") &&
+                i + 7 < t.size() && is_punct(t[i + 7], ")")) {
+                iters.push_back({t[i + 1].text, wadah, i + 1});
+                continue;
+            }
+        }
+
+        // Pola 2: T* p = &wadah[index]  atau  T& r = wadah[index]
+        if ((is_punct(t[i], "&") || is_punct(t[i], "*")) &&
+            t[i + 1].kind == TokKind::Ident &&
+            i + 2 < t.size() && is_punct(t[i + 2], "[")) {
+            const std::string wadah = t[i + 1].text;
+            // cari variabel target di sisi kiri '='
+            for (std::size_t k = i; k-- > 0;) {
+                if (is_punct(t[k], "=")) {
+                    for (std::size_t m = k; m-- > 0;) {
+                        if (t[m].kind == TokKind::Ident) {
+                            iters.push_back({t[m].text, wadah, i});
+                            break;
+                        }
+                        if (is_punct(t[m], ";") || is_punct(t[m], "{")) break;
+                    }
+                    break;
+                }
+                if (is_punct(t[k], ";")) break;
+            }
+        }
+    }
+
+    for (const IterInfo& it : iters) {
+        const std::size_t fb = badan_fungsi(t, it.idx);
+        const std::size_t akhir = (fb != 0) ? badan_tertutup(t, fb) : t.size();
+
+        // Cari modifikasi wadah PERTAMA setelah iterator dibuat
+        std::size_t mod_line = 0;
+        for (std::size_t i = it.idx + 1; i < akhir; ++i) {
+            if (t[i].kind != TokKind::Ident || t[i].text != it.wadah) continue;
+            if (!(is_punct(t[i + 1], ".") || is_punct(t[i + 1], "->"))) continue;
+            if (t[i + 2].kind != TokKind::Ident) continue;
+            const std::string& m = t[i + 2].text;
+            const bool penggeser =
+                m == "push_back" || m == "emplace_back" || m == "emplace" ||
+                m == "insert" || m == "erase" || m == "resize" ||
+                m == "clear" || m == "assign" || m == "pop_back";
+            if (!penggeser) continue;
+            mod_line = t[i].line;
+            break;
+        }
+        if (mod_line == 0) continue;  // tidak ada modifikasi → aman
+
+        // Cari penggunaan iterator SETELAH modifikasi
+        for (std::size_t i = it.idx + 1; i < akhir; ++i) {
+            if (t[i].kind != TokKind::Ident || t[i].text != it.iter) continue;
+            if (tampak_seperti_deklarasi(t, i)) break;
+            if (t[i].line <= mod_line) continue;  // sebelum modifikasi → aman
+
+            bool digunakan = false;
+            if (i >= 1 && is_punct(t[i - 1], "*")) digunakan = true;   // *it
+            if (i + 1 < t.size() && is_punct(t[i + 1], "->")) digunakan = true;  // it->m
+            if (i + 1 < t.size() && is_punct(t[i + 1], "[")) digunakan = true;   // it[i]
+            if (i >= 1 && is_punct(t[i - 1], "&")) digunakan = true;     // &it
+
+            if (digunakan) {
+                fprintf(stderr, "DEBUG: pushing iterator-invalidation violation at line %zu\n", t[i].line);
+                masalah.push_back({t[i].line, t[i].col,
+                    "iterator '" + it.iter + "' ke wadah '" + it.wadah +
+                        "' digunakan setelah wadah dimodifikasi di baris " +
+                        std::to_string(mod_line) +
+                        " — iterator/pointer mungkin tidak valid (dangling)"});
+                break;
+            }
         }
     }
     return masalah;
@@ -1987,6 +2096,7 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
         {"null-deref", periksa_null(toks)},
         {"copy-size", periksa_ukuran_salin(toks)},
         {"container-resize", periksa_wadah_geser(toks)},
+        {"iterator-invalidation", periksa_iterator_invalid(toks)},
         {"use-after-move", periksa_setelah_pindah(toks)},
         {"use-after-free", periksa_use_after_free(toks)},
         {"double-free", periksa_double_free(toks)},

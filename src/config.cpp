@@ -95,6 +95,8 @@ Config default_config() {
                               "samakan ukuran salinan dengan kapasitas tujuan, atau pakai sizeof tujuan"));
     c.bans.push_back(detektor("container-resize", "referensi ke elemen wadah berisiko menggantung",
                               "jangan pakai referensi/pointer elemen setelah push_back/erase/insert/resize/clear"));
+    c.bans.push_back(detektor("iterator-invalidation", "iterator/pointer ke elemen wadah digunakan setelah wadah dimodifikasi",
+                              "jangan pakai iterator/pointer ke elemen wadah setelah push_back/erase/insert/resize/clear/pop_back"));
     c.bans.push_back(detektor("use-after-move", "objek dipakai setelah dipindah",
                               "setelah std::move, objek sumber tidak dapat diandalkan — jangan dibaca"));
 
