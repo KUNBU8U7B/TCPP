@@ -55,6 +55,15 @@ Config default_config() {
         "pertimbangkan versi berbatas (mis. snprintf) atau kelas string/container "
         "dari pustaka standar"));
 
+    // Fase 1 R4: reinterpret-cast — detektor pola (bukan cocok-token)
+    BanRule reinterpret_rule = detektor(
+        "reinterpret-cast",
+        "pemaksaan ubah tipe berisiko menghasilkan perilaku tak terdefinisi",
+        "gunakan static_cast atau struktur data yang aman; kalau memang wajib, "
+        "tandai eksplisit sebagai zona unsafe");
+    reinterpret_rule.pattern_only = true;
+    c.bans.push_back(reinterpret_rule);
+
     // Fase 2: R2, R5, R6 — Fase 3: diubah menjadi "periksa dulu" (larang pola
     // pemakaian berbahaya, bukan alatnya). Ketiganya kini murni detektor:
     // kata malloc/free/union sendiri tidak lagi otomatis dituduh.

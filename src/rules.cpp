@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -42,6 +43,8 @@ std::string reason_after_begin(const std::vector<Token>& t, std::size_t i) {
     }
     return "";
 }
+
+std::unordered_set<std::string> kumpulkan_transfer_pthread(const std::vector<Token>& t);
 
 std::vector<Suppression> parse_suppressions(const std::vector<Token>& toks) {
     std::vector<Suppression> out;
@@ -281,7 +284,8 @@ std::vector<char> wilayah_tipe(const std::vector<Token>& t) {
     std::vector<bool> tumpukan;  // tiap '{': apakah tubuh tipe?
     bool tunggu_tipe = false;
     for (std::size_t i = 0; i < t.size(); ++i) {
-        if (t[i].kind == TokKind::Ident && (t[i].text == "struct" || t[i].text == "class")) {
+        if (t[i].kind == TokKind::Ident && (t[i].text == "struct" || t[i].text == "class" ||
+                                     t[i].text == "union" || t[i].text == "enum")) {
             tunggu_tipe = true;
         } else if (tunggu_tipe && is_punct(t[i], ";")) {
             tunggu_tipe = false;  // "struct Foo f;" — bukan tubuh tipe
@@ -324,7 +328,8 @@ bool pernyataan_memuat_angka(const std::vector<Token>& t, std::size_t i, std::si
 
 std::size_t angka_dari(const std::string& s) {
     try {
-        return static_cast<std::size_t>(std::stoull(s));
+        // base 0 = auto-deteksi: 0x hex, 0b binary, 0 octal, desimal default
+        return static_cast<std::size_t>(std::stoull(s, nullptr, 0));
     } catch (...) {
         return 0;
     }
@@ -596,6 +601,8 @@ Temuan periksa_malloc_free(const std::vector<Token>& t, const ProjectIndex* inde
             }
         }
     }
+    auto transfer_pthread = kumpulkan_transfer_pthread(t);
+
     for (const auto& kv : alokasi) {
         const std::size_t f = pembebasan.count(kv.first) ? pembebasan[kv.first] : 0;
         if (kv.second > f) {
@@ -603,15 +610,20 @@ Temuan periksa_malloc_free(const std::vector<Token>& t, const ProjectIndex* inde
             // free/delete → pembebasan bisa terjadi di sana; jangan menuduh bocor.
             // Fungsi lain (mis. printf) tidak mengubah status: tetap bocor.
             bool dilewatkan = false;
-            for (std::size_t i = 0; i < t.size(); ++i) {
-                if (t[i].kind != TokKind::Ident || t[i].text != kv.first) continue;
-                const bool arg = ((i > 0 && is_punct(t[i - 1], "(")) || (i > 0 && is_punct(t[i - 1], ","))) &&
-                                ((i + 1 < t.size() && is_punct(t[i + 1], ",")) ||
-                                 (i + 1 < t.size() && is_punct(t[i + 1], ")")));
-                if (arg && (fungsi_membebaskan(t, fungsi_pemanggil(t, i)) ||
-                           (indeks != nullptr && indeks->membebaskan(fungsi_pemanggil(t, i))))) {
-                    dilewatkan = true;
-                    break;
+            // Cek apakah ditransfer ke pthread_create
+            if (transfer_pthread.count(kv.first) > 0) {
+                dilewatkan = true;
+            } else {
+                for (std::size_t i = 0; i < t.size(); ++i) {
+                    if (t[i].kind != TokKind::Ident || t[i].text != kv.first) continue;
+                    const bool arg = ((i > 0 && is_punct(t[i - 1], "(")) || (i > 0 && is_punct(t[i - 1], ","))) &&
+                                    ((i + 1 < t.size() && is_punct(t[i + 1], ",")) ||
+                                     (i + 1 < t.size() && is_punct(t[i + 1], ")")));
+                    if (arg && (fungsi_membebaskan(t, fungsi_pemanggil(t, i)) ||
+                               (indeks != nullptr && indeks->membebaskan(fungsi_pemanggil(t, i))))) {
+                        dilewatkan = true;
+                        break;
+                    }
                 }
             }
             if (dilewatkan) continue;
@@ -1285,6 +1297,10 @@ Temuan periksa_wadah_geser(const std::vector<Token>& t) {
                     benar_digunakan = true;  // return ref (mengembalikan referensi)
                 } else if (k > 0 && t[k - 1].text == "return") {
                     benar_digunakan = true;  // return ref (jika return bukan token Ident)
+                } else if (k + 1 < t.size() &&
+                           (is_punct(t[k + 1], ";") || is_punct(t[k + 1], ",") ||
+                            is_punct(t[k + 1], ")"))) {
+                    benar_digunakan = true;  // int z = r;  pakai(r);  (baca nilai / argumen)
                 }
                 if (!benar_digunakan) continue;
                 masalah.push_back({t[k].line, t[k].col,
@@ -1375,6 +1391,30 @@ Temuan periksa_iterator_invalid(const std::vector<Token>& t) {
         }
         if (mod_line == 0) continue;  // tidak ada modifikasi → aman
 
+        // Jika iterator ditugaskan ulang (it = v.begin()/end()…) di antara
+        // modifikasi dan penggunaan, iterator sah lagi → tidak ada pelanggaran.
+        for (std::size_t i = it.idx + 1; i < akhir; ++i) {
+            if (t[i].kind != TokKind::Ident || t[i].text != it.iter) continue;
+            if (i + 1 >= t.size() || !is_punct(t[i + 1], "=")) continue;
+            // cari wadah.begin()/end()/cbegin()/cend()/rbegin()/rend() setelah '='
+            std::size_t j = i + 2;
+            while (j < t.size() && (t[j].kind == TokKind::Punct && t[j].text == " ")) ++j;
+            if (j + 2 >= t.size()) continue;
+            if (t[j].kind != TokKind::Ident || t[j].text != it.wadah) continue;
+            if (!is_punct(t[j + 1], ".")) continue;
+            if (j + 2 >= t.size() || t[j + 2].kind != TokKind::Ident) continue;
+            const std::string& m2 = t[j + 2].text;
+            const bool is_begin_end =
+                m2 == "begin" || m2 == "end" || m2 == "cbegin" || m2 == "cend" ||
+                m2 == "rbegin" || m2 == "rend" || m2 == "crbegin" || m2 == "crend";
+            if (is_begin_end && j + 3 < t.size() && is_punct(t[j + 3], "(") &&
+                j + 4 < t.size() && is_punct(t[j + 4], ")")) {
+                mod_line = 0;  // iterator diperbarui → aman
+                break;
+            }
+        }
+        if (mod_line == 0) continue;  // tidak ada modifikasi efektif → aman
+
         // Cari penggunaan iterator SETELAH modifikasi
         for (std::size_t i = it.idx + 1; i < akhir; ++i) {
             if (t[i].kind != TokKind::Ident || t[i].text != it.iter) continue;
@@ -1388,7 +1428,6 @@ Temuan periksa_iterator_invalid(const std::vector<Token>& t) {
             if (i >= 1 && is_punct(t[i - 1], "&")) digunakan = true;     // &it
 
             if (digunakan) {
-                fprintf(stderr, "DEBUG: pushing iterator-invalidation violation at line %zu\n", t[i].line);
                 masalah.push_back({t[i].line, t[i].col,
                     "iterator '" + it.iter + "' ke wadah '" + it.wadah +
                         "' digunakan setelah wadah dimodifikasi di baris " +
@@ -1549,9 +1588,14 @@ std::vector<AlokasiTitik> kumpulkan_alokasi(const std::vector<Token>& t) {
         // Lewati "static T* nama = new T();" (singleton, aman)
         if (i > 0 && t[i - 1].kind == TokKind::Ident && t[i - 1].text == "static") continue;
 
-        // cari kata kunci alokasi di sisi kanan '='
+        // cari kata kunci alokasi di sisi kanan '=' (lewati cast seperti (int*))
         std::size_t j = i + 4;
-        while (j < t.size() && is_punct(t[j], " ")) ++j;
+        while (j < t.size() && (is_punct(t[j], " ") || is_punct(t[j], "("))) ++j;
+        // Lewati tipe dalam cast: ( int * )
+        if (j + 2 < t.size() && t[j].kind == TokKind::Ident && is_punct(t[j + 1], "*") && is_punct(t[j + 2], ")")) {
+            j += 3;
+            while (j < t.size() && is_punct(t[j], " ")) ++j;
+        }
         if (j >= t.size()) continue;
 
         std::string jenis;
@@ -1577,6 +1621,7 @@ std::vector<AlokasiTitik> kumpulkan_alokasi(const std::vector<Token>& t) {
 struct BebasTitik {
     std::size_t baris = 0;
     std::size_t col = 0;
+    std::size_t index = 0;   // posisi token di vektor, untuk scan antar-freed
     std::string variabel;
 };
 std::vector<BebasTitik> kumpulkan_bebaskan(const std::vector<Token>& t) {
@@ -1591,14 +1636,23 @@ std::vector<BebasTitik> kumpulkan_bebaskan(const std::vector<Token>& t) {
         // Lewati "= delete" (fungsi anggota terhapus, bukan ekspresi delete)
         if (i > 0 && is_punct(t[i - 1], "=")) continue;
 
-        if (!is_punct(t[i + 1], "(") && !is_punct(t[i + 1], "[")) continue;
-
+        // Ambil argumen variable yang dibebaskan:
+        //   delete p;        -> t[i+1] adalah Ident (p)
+        //   delete (p);      -> t[i+1] adalah "("
+        //   delete[] p;      -> t[i+1] adalah "[", t[i+2] adalah "]"
         std::size_t arg = i + 1;
-        if (is_punct(t[arg], "(") || is_punct(t[arg], "[")) ++arg;
+        if (is_punct(t[arg], "(")) {
+            // delete (p)
+            ++arg;
+        } else if (is_punct(t[arg], "[")) {
+            // delete[] p — lewati "[]"
+            if (arg + 1 < t.size() && is_punct(t[arg + 1], "]")) arg += 2;
+            else continue;  // tidak valid: "[" tanpa "]"
+        }
         while (arg < t.size() && (t[arg].kind == TokKind::Punct && t[arg].text == " ")) ++arg;
         if (arg >= t.size() || t[arg].kind != TokKind::Ident) continue;
         if (t[arg].line != t[i].line) continue;
-        out.push_back({t[arg].line, t[arg].col, t[arg].text});
+        out.push_back({t[arg].line, t[arg].col, i, t[arg].text});
     }
     return out;
 }
@@ -1631,6 +1685,21 @@ std::vector<DerefTitik> kumpulkan_dereferensi(const std::vector<Token>& t) {
 
 // deteksi return &variabel_lokal atau simpan ke heap: return &x;  heap_ptr = &x;
 // Hanya tangkap pola yang jelas, bukan setiap & dalam ekspresi seperti c.bans.back().
+
+// Cek apakah variabel `name` dideklarasikan sebagai `static` di mana saja sebelum pos.
+bool is_static_var(const std::vector<Token>& t, std::size_t pos, const std::string& name) {
+    for (std::size_t i = pos; i-- > 0;) {
+        if (t[i].kind != TokKind::Ident || t[i].text != "static") continue;
+        // static diikuti oleh [tipe] [*] name — verifikasi tidak ada ; atau } di antaranya
+        bool found_name = false;
+        for (std::size_t j = i + 1; j < pos; ++j) {
+            if (is_punct(t[j], ";") || is_punct(t[j], "}")) break;  // lewat scope
+            if (t[j].kind == TokKind::Ident && t[j].text == name) { found_name = true; break; }
+        }
+        if (found_name) return true;
+    }
+    return false;
+}
 struct EscapeTitik {
     std::size_t baris = 0;
     std::size_t col = 0;
@@ -1662,6 +1731,7 @@ std::vector<EscapeTitik> kumpulkan_stack_escape(const std::vector<Token>& t) {
             t[i + 2].kind == TokKind::Ident &&
             i + 3 < t.size() && is_punct(t[i + 3], ";")) {
             if (is_param_name(t, i, t[i + 2].text)) continue;
+            if (is_static_var(t, i + 2, t[i + 2].text)) continue;
             out.push_back({t[i + 2].line, t[i + 2].col, t[i + 2].text});
             continue;
         }
@@ -1671,6 +1741,7 @@ std::vector<EscapeTitik> kumpulkan_stack_escape(const std::vector<Token>& t) {
             t[i + 3].kind == TokKind::Ident &&
             i + 4 < t.size() && is_punct(t[i + 4], ";")) {
             if (is_param_name(t, i, t[i + 3].text)) continue;
+            if (is_static_var(t, i + 3, t[i + 3].text)) continue;
             // Pastikan setelah variabel target ada ; , ) atau } (bukan . atau :: atau ()
             if (i + 5 < t.size() &&
                 (is_punct(t[i + 5], ".") || is_punct(t[i + 5], ":") ||
@@ -1715,20 +1786,39 @@ Temuan periksa_use_after_free(const std::vector<Token>& t) {
 
 // ── detektor: double-free ─────────────────────────────────────────────────
 // delete p; delete p;
+// Lewati jika di antaranya ada `p = nullptr` (idiom penjaga yang aman).
+bool ada_null_antara(const std::vector<Token>& t, std::size_t dari, std::size_t sampai,
+                     const std::string& var) {
+    for (std::size_t k = dari + 1; k < sampai; ++k) {
+        if (t[k].kind != TokKind::Ident || t[k].text != var) continue;
+        if (k + 1 < t.size() && is_punct(t[k + 1], "=")) {
+            // cari nullptr / NULL / 0 setelah '='
+            std::size_t m = k + 2;
+            while (m < t.size() && (t[m].kind == TokKind::Punct && t[m].text == " ")) ++m;
+            if (m < t.size() && t[m].kind == TokKind::Ident &&
+                (t[m].text == "nullptr" || t[m].text == "NULL" || t[m].text == "0")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 Temuan periksa_double_free(const std::vector<Token>& t) {
     Temuan masalah;
     auto bebas = kumpulkan_bebaskan(t);
     for (std::size_t i = 0; i < bebas.size(); ++i) {
         for (std::size_t j = i + 1; j < bebas.size(); ++j) {
-            if (bebas[i].variabel == bebas[j].variabel) {
-                masalah.push_back(Bahaya{bebas[j].baris, bebas[j].col,
-                                   "memori variabel '" + bebas[j].variabel +
-                                       "' dibebaskan di baris " +
-                                       std::to_string(bebas[i].baris) +
-                                       " dan lagi di baris " +
-                                       std::to_string(bebas[j].baris)});
-                break;
-            }
+            if (bebas[i].variabel != bebas[j].variabel) continue;
+            // Idiom penjaga: p = nullptr di antaranya → tidak double-free nyata
+            if (ada_null_antara(t, bebas[i].index, bebas[j].index, bebas[i].variabel)) continue;
+            masalah.push_back(Bahaya{bebas[j].baris, bebas[j].col,
+                               "memori variabel '" + bebas[j].variabel +
+                                   "' dibebaskan di baris " +
+                                   std::to_string(bebas[i].baris) +
+                                   " dan lagi di baris " +
+                                   std::to_string(bebas[j].baris)});
+            break;
         }
     }
     return masalah;
@@ -1825,15 +1915,78 @@ Temuan periksa_invalid_free(const std::vector<Token>& t) {
 
 // ── detektor: memory-leak-func ────────────────────────────────────────────
 // new/malloc dalam fungsi tanpa delete/free yang sesuai
+
+// Deteksi transfer kepemilikan pointer ke pthread_create (argumen ke-4)
+// pthread_create(&thread, attr, start_routine, arg)
+// Jika arg adalah pointer yang dialokasi di fungsi ini, kepemilikan ditransfer
+// ke thread worker yang bertanggung jawab memfree-nya.
+std::unordered_set<std::string> kumpulkan_transfer_pthread(const std::vector<Token>& t) {
+    std::unordered_set<std::string> transfer;
+    for (std::size_t i = 0; i + 5 < t.size(); ++i) {
+        if (t[i].kind != TokKind::Ident || t[i].text != "pthread_create") continue;
+        if (!is_punct(t[i + 1], "(")) continue;
+
+        // Parse argumen pthread_create: (thread, attr, start_routine, arg)
+        std::size_t arg = i + 2;
+        int kedalaman = 0;
+        int arg_num = 0;
+        while (arg < t.size()) {
+            if (is_punct(t[arg], "(")) ++kedalaman;
+            else if (is_punct(t[arg], ")")) {
+                if (kedalaman == 0) break;
+                --kedalaman;
+            } else if (is_punct(t[arg], ",") && kedalaman == 0) {
+                ++arg_num;
+            } else if (arg_num == 3 && kedalaman == 0 && t[arg].kind == TokKind::Ident) {
+                // Argumen ke-4 (indeks 3) adalah pointer yang ditransfer
+                transfer.insert(t[arg].text);
+                break;
+            }
+            ++arg;
+        }
+    }
+    return transfer;
+}
+
+// Deteksi variabel yang dikembalikan oleh fungsi (factory/allocator):
+// pola `return <var>;` di mana <var> dialokasi di fungsi yang sama.
+// Kepemilikan pindah ke pemanggil → bukan memory leak.
+std::unordered_set<std::string> kumpulkan_factory_return(const std::vector<Token>& t) {
+    std::unordered_set<std::string> returned;
+    for (std::size_t i = 0; i + 3 < t.size(); ++i) {
+        if (t[i].kind != TokKind::Ident || t[i].text != "return") continue;
+        // `return;` (tanpa nilai) → lewati
+        if (i + 1 < t.size() && is_punct(t[i + 1], ";")) continue;
+        // `return <var>;` — var di t[i+1]
+        if (i + 1 >= t.size() || t[i + 1].kind != TokKind::Ident) continue;
+        if (i + 2 >= t.size() || !is_punct(t[i + 2], ";")) continue;
+        returned.insert(t[i + 1].text);
+    }
+    return returned;
+}
+
 Temuan periksa_memori_bocor(const std::vector<Token>& t) {
     Temuan masalah;
     auto alokasi = kumpulkan_alokasi(t);
     auto bebas = kumpulkan_bebaskan(t);
+    auto transfer_pthread = kumpulkan_transfer_pthread(t);
+    auto factory_return = kumpulkan_factory_return(t);
+    // fprintf(stderr, "DEBUG factory_return: ");
+    // for (const auto& s : factory_return) fprintf(stderr, "%s ", s.c_str());
+    // fprintf(stderr, "\n");
 
     for (const auto& a : alokasi) {
         bool dibebaskan = false;
         for (const auto& f : bebas) {
             if (f.variabel == a.variabel) { dibebaskan = true; break; }
+        }
+        // Jika pointer ditransfer ke pthread, anggap dibebaskan oleh thread worker
+        if (!dibebaskan && transfer_pthread.count(a.variabel) > 0) {
+            dibebaskan = true;
+        }
+        // Jika pointer dikembalikan (factory), kepemilikan pindah ke pemanggil
+        if (!dibebaskan && factory_return.count(a.variabel) > 0) {
+            dibebaskan = true;
         }
         if (!dibebaskan) {
             masalah.push_back(Bahaya{a.baris, a.col,
@@ -2062,6 +2215,13 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
         }
         if (ditangguhkan) { ++scan.suppressed; continue; }
         if (sudah_tercatat(scan, t.line, aturan->id)) continue;  // satu sebab per baris
+        // Dedupe lintas-aturan: jika baris+kolom sama dengan pelanggaran lain,
+        // tampilkan hanya satu (mencegah raw-c-array + buffer-overflow-static dobel)
+        bool duplikat_kolom = false;
+        for (const Violation& v : scan.violations) {
+            if (v.line == t.line && v.col == t.col) { duplikat_kolom = true; break; }
+        }
+        if (duplikat_kolom) continue;
 
         Violation v;
         v.file = path;
@@ -2127,6 +2287,13 @@ FileScan scan_file(const std::string& path, const std::string& source, const Con
             }
             if (ditangguhkan) { ++scan.suppressed; continue; }
             if (sudah_tercatat(scan, line, aturan->id)) continue;  // satu sebab per baris
+            // Dedupe lintas-aturan: jika baris+kolom sama dengan pelanggaran lain,
+            // tampilkan hanya satu (mencegah raw-c-array + buffer-overflow-static dobel)
+            bool duplikat_kolom = false;
+            for (const Violation& v : scan.violations) {
+                if (v.line == line && v.col == isi.col) { duplikat_kolom = true; break; }
+            }
+            if (duplikat_kolom) continue;
 
             Violation v;
             v.file = path;

@@ -68,11 +68,16 @@ harapkan_pelanggaran "$ROOT/canary/rusak/vector_oob.cpp" vector-bounds 7
 harapkan_pelanggaran "$ROOT/canary/rusak/dangling_ref.cpp" dangling-return 4
 harapkan_pelanggaran "$ROOT/canary/rusak/dangling_ptr.cpp" dangling-return 4
 harapkan_pelanggaran "$ROOT/canary/rusak/uninit.cpp" uninitialized-use 6
+harapkan_pelanggaran "$ROOT/canary/rusak/uninit_lokal.cpp" uninitialized-use 3
+harapkan_pelanggaran "$ROOT/canary/rusak/dedupe_lintas_aturan.cpp" raw-c-array 1
+harapkan_pelanggaran "$ROOT/canary/rusak/container_resize_baca.cpp" container-resize 7
 harapkan_pelanggaran "$ROOT/canary/rusak/null_deref.cpp" null-deref 6
 harapkan_pelanggaran "$ROOT/canary/rusak/copy_size.cpp" copy-size 7
 harapkan_pelanggaran "$ROOT/canary/rusak/ref_geser.cpp" container-resize 8
 harapkan_pelanggaran "$ROOT/canary/rusak/ptr_geser.cpp" container-resize 8
 harapkan_pelanggaran "$ROOT/canary/rusak/pakai_setelah_pindah.cpp" use-after-move 8
+harapkan_pelanggaran "$ROOT/canary/rusak/delete_double.cpp" double-free 4
+harapkan_pelanggaran "$ROOT/canary/rusak/delete_uaf.cpp" use-after-free 6
 
 echo "== 2. Anti salah tuduh (canary bersih) =="
 for f in "$ROOT"/canary/bersih/*.cpp; do
@@ -188,19 +193,19 @@ fi
     || bad "nama sama di berkas berbeda memicu tuduhan palsu"
 
 echo "== 9. Pengecualian berkas/direktori (vendor/) =="
-# tanpa --exclude: 4 pelanggaran (app:2 + vendor:2)
+# tanpa --exclude: 3 pelanggaran (app:1 + vendor:2, dedupe lintas-aturan)
 n_seluruh=$("$TCPP" "$ROOT/canary/exclude" 2>&1 | grep -cE "PELANGGARAN")
-if [ "$n_seluruh" -eq 4 ]; then
-    ok "tanpa --exclude: 4 pelanggaran (app + vendor)"
+if [ "$n_seluruh" -eq 3 ]; then
+    ok "tanpa --exclude: 3 pelanggaran (app + vendor)"
 else
-    bad "tanpa --exclude: harapan 4, dapat $n_seluruh"
+    bad "tanpa --exclude: harapan 3, dapat $n_seluruh"
 fi
-# dengan --exclude vendor/: 2 pelanggaran (hanya app)
+# dengan --exclude vendor/: 1 pelanggaran (hanya app, dedupe lintas-aturan)
 n_eksklusif=$("$TCPP" --exclude vendor/ "$ROOT/canary/exclude" 2>&1 | grep -cE "PELANGGARAN")
-if [ "$n_eksklusif" -eq 2 ]; then
-    ok "--exclude vendor/: 2 pelanggaran (hanya app)"
+if [ "$n_eksklusif" -eq 1 ]; then
+    ok "--exclude vendor/: 1 pelanggaran (hanya app)"
 else
-    bad "--exclude vendor/: harapan 2, dapat $n_eksklusif"
+    bad "--exclude vendor/: harapan 1, dapat $n_eksklusif"
 fi
 # output exclude tidak boleh menyebut vendor
 if "$TCPP" --exclude vendor/ "$ROOT/canary/exclude" 2>&1 | grep -q vendor; then

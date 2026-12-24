@@ -164,3 +164,11 @@ severity = error
 message = memori dialokasi tetapi tidak pernah dibebaskan dalam fungsi
 suggest = pastikan setiap new/malloc punya delete/free yang sesuai
 allow_inside = unsafe-zone
+
+[[ban]]
+id = iterator-invalidation
+kind = pattern
+severity = error
+message = iterator/pointer ke elemen wadah digunakan setelah wadah dimodifikasi
+suggest = jangan pakai iterator/pointer ke elemen wadah setelah push_back/erase/insert/resize/clear/pop_back
+allow_inside = unsafe-zone
